@@ -241,31 +241,31 @@ public final class VoiceWidgetVisibility {
      * searches do not enter that app-widget host. Walk the children instead.
      */
     private static boolean containsVisibleWidget(AccessibilityNodeInfo root) {
-        return visibleWidgetNode(root);
+        return new WidgetSearch().visible(root, 0);
     }
 
-    private static boolean visibleWidgetNode(AccessibilityNodeInfo node) {
-        if (node == null) {
-            return false;
-        }
-        if (matchesWidget(node) && onScreen(node)) {
-            return true;
-        }
-        for (int i = 0; i < node.getChildCount(); i++) {
-            AccessibilityNodeInfo child = null;
-            try {
-                child = node.getChild(i);
-                if (visibleWidgetNode(child)) {
-                    return true;
-                }
-            } catch (Exception ignored) {
-            } finally {
-                if (child != null) {
-                    child.recycle();
+    // Bound both binder calls and recursion on large or malformed launcher trees.
+    private static final class WidgetSearch {
+        private int remaining = 320;
+
+        boolean visible(AccessibilityNodeInfo node, int depth) {
+            if (matchesWidget(node) && onScreen(node)) return true;
+            if (depth >= 24) return false;
+            int count = node.getChildCount();
+            for (int i = 0; i < count && remaining > 0; i++) {
+                remaining--;
+                AccessibilityNodeInfo child = null;
+                try {
+                    child = node.getChild(i);
+                    if (child != null && visible(child, depth + 1)) return true;
+                } catch (IllegalStateException ignored) {
+                    // The launcher may remove a child during the scan.
+                } finally {
+                    if (child != null) child.recycle();
                 }
             }
+            return false;
         }
-        return false;
     }
 
     private static boolean matchesWidget(AccessibilityNodeInfo node) {

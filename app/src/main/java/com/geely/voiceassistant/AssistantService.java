@@ -42,7 +42,6 @@ public final class AssistantService extends Service {
     private static final String TAG = "GvaVoice";
     public static final String ACTION_WIDGET_LISTEN = "widget-listen";
     public static final String ACTION_LISTEN = "listen";
-    public static final String ACTION_ENABLE_MIC = "enable-mic";
     public static final String ACTION_PHRASE = "phrase";
     public static final String ACTION_RELOAD = "reload";
     public static final String ACTION_DUMP = "dump";
@@ -62,7 +61,6 @@ public final class AssistantService extends Service {
     private volatile int automaticStartId;
     private int micStartFailures;
     private boolean promptOnStop;
-    private boolean releaseBootProcess;
     private Thread worker;
     private static volatile boolean sessionLive;
     private volatile boolean running;
@@ -105,6 +103,7 @@ public final class AssistantService extends Service {
         if (enabled) {
             startIfAllowed(context);
         } else {
+            BootReceiver.clearPrompt(context);
             context.stopService(new Intent(context, AssistantService.class));
         }
         VoiceWidgetProvider.refresh(context);
@@ -173,17 +172,18 @@ public final class AssistantService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        if (!settings.assistantEnabled()) {
+            running = false;
+            stopSelf();
+            return START_NOT_STICKY;
+        }
         String action = intent == null ? null : intent.getAction();
         if (!running) {
             promptOnStop |= ACTION_BOOT.equals(action) || intent == null || ACTION_WIDGET_LISTEN.equals(action);
             return START_NOT_STICKY;
         }
         automaticStartId = ACTION_BOOT.equals(action) || intent == null ? startId : 0;
-        if (ACTION_ENABLE_MIC.equals(action)) {
-            BootReceiver.clearPrompt(this);
-            micStartFailures = 0;
-            automaticStartId = 0;
-        } else if (ACTION_WIDGET_LISTEN.equals(action)) {
+        if (ACTION_WIDGET_LISTEN.equals(action)) {
             BootReceiver.clearPrompt(this);
             toggle.press(true);
         } else if (ACTION_LISTEN.equals(action) || Actions.LISTEN.equals(action)) {
@@ -232,9 +232,6 @@ public final class AssistantService extends Service {
             BootReceiver.prompt(this);
         }
         super.onDestroy();
-        if (releaseBootProcess) {
-            android.os.Process.killProcess(android.os.Process.myPid());
-        }
     }
 
     @Override
@@ -430,8 +427,6 @@ public final class AssistantService extends Service {
                     main.post(() -> {
                         if (running && automaticStartId == bootId && stopSelfResult(bootId)) {
                             promptOnStop = true;
-                            // The boot process keeps the microphone denial. The next tap must start a new process.
-                            releaseBootProcess = true;
                             running = false;
                         }
                     });
@@ -500,13 +495,9 @@ public final class AssistantService extends Service {
                     WakeTurn turn = WakeTurn.of(heard, settings.wakePhrase());
                     wakeMatch = turn.matched;
                     VoiceChain.noteWake(wakeMatch);
-                    // A finished wake phrase starts the session now. A command in the same
-                    // utterance still waits for the endpoint so the suffix is complete.
-                    if (wakeMatch && turn.suffix.isEmpty()) {
-                        wakeInput.finish(true);
-                        lastWakeHeard = "";
-                        beginSession("wake");
-                    } else if (endpoint) {
+                    // A partial wake match can already contain audio from the next verb.
+                    // Resetting the stream here would lose "выключи" in a single utterance.
+                    if (endpoint) {
                         wakeInput.finish(wakeMatch);
                         lastWakeHeard = "";
                         if (wakeMatch) {
@@ -708,7 +699,7 @@ public final class AssistantService extends Service {
 
     private void enterForeground(String text) {
         Notification posted = notification(text);
-        if (Build.VERSION.SDK_INT >= 29) {
+        if (Build.VERSION.SDK_INT >= 30) {
             startForeground(7, posted, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
         } else {
             startForeground(7, posted);

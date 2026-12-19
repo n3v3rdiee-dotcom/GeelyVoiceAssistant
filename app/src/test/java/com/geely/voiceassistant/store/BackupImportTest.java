@@ -65,6 +65,31 @@ public class BackupImportTest {
         Assert.assertEquals("привет джилли", prefs.values.get("wake_phrase"));
     }
 
+    @Test public void rollbackOfPreferencesSurvivesAFileRollbackFailure() throws Exception {
+        File dir = Files.createTempDirectory("gva-rollback").toFile();
+        MemoryPreferences prefs = new MemoryPreferences();
+        prefs.values.put("assistant_enabled", true);
+        JSONObject root = new JSONObject().put("format", BackupCodec.FORMAT).put("version", 1)
+                .put("settings", new JSONObject().put("assistant_enabled", false))
+                .put("scripts", new JSONArray());
+        BackupImport.writer = (file, text) -> {
+            // A non-empty directory cannot be removed as a regular file.
+            Assert.assertTrue(file.mkdir());
+            Assert.assertTrue(new File(file, "block").mkdir());
+            return false;
+        };
+        try {
+            BackupImport.apply(dir, prefs, root);
+            Assert.fail("file rollback must report the failure");
+        } catch (IllegalStateException failure) {
+            Assert.assertEquals(1, failure.getSuppressed().length);
+            Assert.assertEquals(Boolean.TRUE, prefs.values.get("assistant_enabled"));
+            Assert.assertFalse(new File(dir, "import-staging").exists());
+        } finally {
+            BackupImport.writer = AtomicFiles::write;
+        }
+    }
+
     private static final class MemoryPreferences implements BackupImport.Preferences {
         final Map<String, Object> values = new LinkedHashMap<String, Object>();
 

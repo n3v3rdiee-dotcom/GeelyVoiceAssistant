@@ -19,7 +19,7 @@ PACKAGE = "com.geely.voiceassistant"
 def discover(name):
     for path in DISCOVERY.glob("pid_*.ini"):
         fields = dict(line.split("=", 1) for line in path.read_text().splitlines() if "=" in line)
-        if fields.get("avd.name") == name and fields.get("grpc.token"):
+        if fields.get("avd.name", "").replace(" ", "_") == name and fields.get("grpc.token"):
             return fields
     raise SystemExit("Start the AVD with -grpc PORT -grpc-use-token")
 
@@ -68,7 +68,12 @@ def main():
 
     fmt = AudioFormat(samplingRate=16000, format=AudioFormat.AUD_FMT_S16)
     metadata = (("authorization", "Bearer " + config["grpc.token"]),)
-    for names in [("privet-dzhilli", "kakaya-temperatura"), ("privet-i-konditsioner",)]:
+    cases = [
+        (("privet-dzhilli", "kakaya-temperatura"), "какая температура"),
+        (("privet-dzhilli", "vyklyuchi-konditsioner"), "выключи кондиционер"),
+        (("privet-i-konditsioner",), "включи кондиционер"),
+    ]
+    for names, expected in cases:
         before = logs()
         data = samples(names)
         packets = (AudioPacket(format=fmt, audio=bytes(data[i:i+1600]))
@@ -86,7 +91,6 @@ def main():
             if current.count(marker) - before.count(marker) != 1:
                 raise SystemExit(f"{args.avd} {names} failed at {marker}")
         if "wake heard:" in current:
-            expected = "какая температура" if len(names) == 2 else "включи кондиционер"
             marker = "GvaVoice: heard: " + expected
             if current.count(marker) - before.count(marker) != 1:
                 raise SystemExit(f"{args.avd} did not recognize {expected}")

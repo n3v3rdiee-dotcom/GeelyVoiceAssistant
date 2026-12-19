@@ -240,10 +240,6 @@ public final class CarAdapter {
         if (action.property == CarIds.AMBIENCE_MONJARO) {
             return writeMonjaroAmbience(action.intTarget != 0);
         }
-        if (action.property == CarIds.READING_LIGHT && action.intTarget == 0
-                && "monjaro".equals(model)) {
-            return true;
-        }
         if (action.floatValue) {
             return writeFloat(action.property, action.area, action.floatTarget);
         }
@@ -282,14 +278,14 @@ public final class CarAdapter {
     }
 
     private boolean writeMonjaroAmbience(boolean on) {
-        int color = on ? monjaroLastAmbienceColor : 0;
-        if (!writeInt(CarIds.AMBIENCE_MONJARO, 0, color)) {
-            return false;
-        }
-        if (on && color != 0) {
-            monjaroLastAmbienceColor = color;
-        }
-        return true;
+        Integer current = readInt(CarIds.AMBIENCE_MONJARO, 0);
+        monjaroLastAmbienceColor = rememberedColor(current, monjaroLastAmbienceColor);
+        return writeInt(CarIds.AMBIENCE_MONJARO, 0, on ? monjaroLastAmbienceColor : 0);
+    }
+
+    static int rememberedColor(Integer current, int previous) {
+        if (current != null && current > 0 && current <= 0xffffff) return current;
+        return previous > 0 ? previous : 0xffffff;
     }
 
     private Integer readWindow(int zone) {

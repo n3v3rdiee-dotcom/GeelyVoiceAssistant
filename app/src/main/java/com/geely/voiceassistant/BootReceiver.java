@@ -43,6 +43,10 @@ public final class BootReceiver extends BroadcastReceiver {
     }
 
     static void prompt(Context context) {
+        if (!new SettingsStore(context).assistantEnabled()) {
+            clearPrompt(context);
+            return;
+        }
         String hint = context.getString(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)
                 == PackageManager.PERMISSION_GRANTED ? R.string.start_prompt : R.string.permission_prompt);
         AssistantState.noteStartBlocked(hint);
@@ -55,9 +59,8 @@ public final class BootReceiver extends BroadcastReceiver {
             NotificationManager manager = context.getSystemService(NotificationManager.class);
             manager.createNotificationChannel(new NotificationChannel("voice-start",
                     context.getString(R.string.start_channel), NotificationManager.IMPORTANCE_DEFAULT));
-            // A tap on this notification is an allowed microphone start on Android 11.
-            PendingIntent enable = PendingIntent.getForegroundService(context, START_PROMPT,
-                    new Intent(context, AssistantService.class).setAction(AssistantService.ACTION_ENABLE_MIC),
+            PendingIntent enable = PendingIntent.getActivity(context, START_PROMPT,
+                    new Intent(context, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP),
                     PendingIntent.FLAG_IMMUTABLE);
             manager.notify(START_PROMPT, new Notification.Builder(context, "voice-start")
                     .setSmallIcon(R.drawable.ic_notification)

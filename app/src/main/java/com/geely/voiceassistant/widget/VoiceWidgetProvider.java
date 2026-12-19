@@ -63,7 +63,6 @@ public class VoiceWidgetProvider extends AppWidgetProvider {
         if (ids == null || ids.length == 0) {
             return false;
         }
-        VoiceWidgetVisibility.refreshUnderVoice();
         Boolean onScreen = VoiceWidgetVisibility.widgetOnScreen();
         return onScreen != null ? onScreen : VoiceWidgetVisibility.launcherUnderVoice();
     }

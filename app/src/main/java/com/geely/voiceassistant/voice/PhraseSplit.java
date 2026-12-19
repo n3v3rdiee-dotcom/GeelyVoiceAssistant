@@ -27,6 +27,9 @@ public final class PhraseSplit {
         if (normalized.isEmpty()) {
             return commands;
         }
+        // A conjunction between airflow destinations belongs to one command.
+        normalized = normalized.replaceAll("((?:обдув|воздух) (?:на |в )?(?:лицо|ноги|стекло)) и "
+                + "(?=(?:на |в )?(?:лицо|ноги|стекло)(?: |$))", "$1 ");
         String[] parts = normalized.split("\\s+(?:и|потом|затем|после этого)\\s+");
         for (String part : parts) {
             String trimmed = part.trim();

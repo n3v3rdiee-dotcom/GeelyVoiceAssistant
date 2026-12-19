@@ -551,11 +551,10 @@ public final class SettingsActivity extends Activity {
     }
 
     private void reload() {
-        Intent intent = new Intent(this, AssistantService.class);
-        intent.setAction(AssistantService.ACTION_RELOAD);
-        try {
-            startForegroundService(intent);
-        } catch (RuntimeException ignored) {
+        if (settings.assistantEnabled()) {
+            AssistantService.startIfAllowed(this, AssistantService.ACTION_RELOAD);
+        } else {
+            AssistantService.setAssistantEnabled(this, false);
         }
     }
 

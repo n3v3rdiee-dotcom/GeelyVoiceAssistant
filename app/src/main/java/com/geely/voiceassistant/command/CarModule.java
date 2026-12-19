@@ -4,7 +4,6 @@ import android.content.Context;
 import com.geely.voiceassistant.car.CarAdapter;
 import com.geely.voiceassistant.car.CarCatalog;
 import com.geely.voiceassistant.store.SettingsStore;
-import java.util.ArrayList;
 import java.util.List;
 
 public final class CarModule implements CommandModule {
@@ -46,18 +45,12 @@ public final class CarModule implements CommandModule {
 
     @Override
     public List<String> vocabulary() {
-        List<String> phrases = new ArrayList<String>();
-        for (CarCatalog.Family family : CarCatalog.families(settings.carModel())) {
-            for (String phrase : family.phrases) {
-                phrases.add(phrase);
-            }
-        }
-        phrases.addAll(CarCatalog.spokenPhrases());
-        return phrases;
+        return CarCatalog.spokenPhrases();
     }
 
     private boolean blocked(CarCatalog.Action action) {
         return CarCatalog.unavailableOnModel(action, settings.effectiveCarModel())
+                || (action.preparation && settings.functionDisabled("prepare"))
                 || settings.functionDisabled(action.family);
     }
 

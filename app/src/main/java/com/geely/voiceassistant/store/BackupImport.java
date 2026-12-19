@@ -29,12 +29,14 @@ public final class BackupImport {
     private BackupImport() {
     }
 
-    public static boolean apply(File dir, Preferences preferences, JSONObject root) {
+    public static synchronized boolean apply(File dir, Preferences preferences, JSONObject root) {
         if (!BackupCodec.valid(root)) {
             return false;
         }
         Map<String, String> previousFiles = snapshotFiles(dir);
         Map<String, ?> previousPrefs = preferences.snapshot();
+        Map<String, String> touched = new LinkedHashMap<>();
+        boolean settingsTouched = false;
         File staging = new File(dir, "import-staging");
         try {
             deleteTree(staging);
@@ -46,7 +48,8 @@ public final class BackupImport {
                     throw new IllegalStateException("Backup write failed for " + key);
                 }
             }
-            if (root.has("settings") && !preferences.replace(BackupCodec.allowedSettings(root.optJSONObject("settings")))) {
+            settingsTouched = root.has("settings");
+            if (settingsTouched && !preferences.replace(BackupCodec.allowedSettings(root.optJSONObject("settings")))) {
                 throw new IllegalStateException("Settings write failed");
             }
             for (String key : FILES) {
@@ -55,6 +58,7 @@ public final class BackupImport {
                 }
                 File staged = new File(staging, key + ".json");
                 String text = new String(Files.readAllBytes(staged.toPath()), StandardCharsets.UTF_8);
+                touched.put(key, previousFiles.get(key));
                 if (!writer.write(new File(dir, key + ".json"), text)) {
                     throw new IllegalStateException("Backup write failed for " + key);
                 }
@@ -62,11 +66,20 @@ public final class BackupImport {
             deleteTree(staging);
             return true;
         } catch (Exception error) {
-            restoreFiles(dir, previousFiles);
-            if (!preferences.restore(previousPrefs)) {
-                throw new IllegalStateException("Backup rollback failed", error);
+            IllegalStateException rollback = new IllegalStateException("Backup rollback failed", error);
+            try {
+                restoreFiles(dir, touched, rollback);
+                try {
+                    if (settingsTouched && !preferences.restore(previousPrefs)) {
+                        rollback.addSuppressed(new IllegalStateException("Settings rollback failed"));
+                    }
+                } catch (RuntimeException failure) {
+                    rollback.addSuppressed(failure);
+                }
+            } finally {
+                deleteTree(staging);
             }
-            deleteTree(staging);
+            if (rollback.getSuppressed().length > 0) throw rollback;
             if (error instanceof RuntimeException) {
                 throw (RuntimeException) error;
             }
@@ -160,18 +173,18 @@ public final class BackupImport {
         return snapshot;
     }
 
-    private static void restoreFiles(File dir, Map<String, String> snapshot) {
-        for (String key : FILES) {
-            File file = new File(dir, key + ".json");
-            String previous = snapshot.get(key);
-            if (previous == null) {
-                if (file.exists() && !file.delete()) {
-                    throw new IllegalStateException("Backup rollback failed for " + key);
+    private static void restoreFiles(File dir, Map<String, String> snapshot, Exception rollback) {
+        for (Map.Entry<String, String> entry : snapshot.entrySet()) {
+            File file = new File(dir, entry.getKey() + ".json");
+            String previous = entry.getValue();
+            try {
+                boolean restored = previous == null ? !file.exists() || file.delete()
+                        : AtomicFiles.write(file, previous);
+                if (!restored) {
+                    rollback.addSuppressed(new IllegalStateException("Failed to restore " + entry.getKey()));
                 }
-                continue;
-            }
-            if (!AtomicFiles.write(file, previous)) {
-                throw new IllegalStateException("Backup rollback failed for " + key);
+            } catch (RuntimeException failure) {
+                rollback.addSuppressed(failure);
             }
         }
     }
