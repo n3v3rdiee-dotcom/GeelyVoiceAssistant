@@ -13,6 +13,7 @@ import android.widget.SeekBar;
 import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
+import com.geely.voiceassistant.store.AtomicFiles;
 import com.geely.voiceassistant.store.SettingsStore;
 import com.geely.voiceassistant.store.UserLibrary;
 import com.geely.voiceassistant.ui.Graphite;
@@ -20,7 +21,6 @@ import com.geely.voiceassistant.widget.VoiceWidgetProvider;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
-import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import org.json.JSONObject;
@@ -212,8 +212,8 @@ public final class SettingsActivity extends Activity {
         try {
             JSONObject backup = new UserLibrary(this).exportAll(settings);
             File file = new File(getExternalFilesDir(null), BACKUP_NAME);
-            try (FileOutputStream output = new FileOutputStream(file)) {
-                output.write(backup.toString(2).getBytes(StandardCharsets.UTF_8));
+            if (!AtomicFiles.write(file, backup.toString(2))) {
+                throw new IllegalStateException("backup write failed");
             }
             Toast.makeText(this, "Копия записана: " + file.getAbsolutePath(), Toast.LENGTH_LONG).show();
         } catch (Exception error) {

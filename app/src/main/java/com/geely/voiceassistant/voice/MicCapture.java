@@ -63,6 +63,11 @@ public final class MicCapture {
             retry.ok();
             Log.i(TAG, "recording state=" + lastRecordingState);
             return true;
+        } catch (SecurityException error) {
+            Log.w(TAG, "microphone permission missing", error);
+            close();
+            retry.fail(now);
+            return false;
         } catch (RuntimeException error) {
             Log.w(TAG, "microphone open failed", error);
             close();

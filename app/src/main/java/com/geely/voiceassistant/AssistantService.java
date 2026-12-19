@@ -289,7 +289,9 @@ public final class AssistantService extends Service {
                         }
                         if (heard != null && !heard.trim().isEmpty() && !heard.equals(lastWakeHeard)) {
                             lastWakeHeard = heard;
-                            Log.i(TAG, "wake heard: " + heard);
+                            if (SpeechLog.includeText(BuildConfig.DEBUG)) {
+                                Log.i(TAG, "wake heard: " + heard);
+                            }
                         }
                         wakeMatch = PhraseSplit.containsNormalizedPhrase(
                                 PhraseSplit.normalize(heard), normalizedWakePhrase());
@@ -304,7 +306,7 @@ public final class AssistantService extends Service {
                 long now = SystemClock.elapsedRealtime();
                 if (now >= nextDiagnostic) {
                     nextDiagnostic = now + 1000;
-                    Log.i(TAG, mic.diagnostic(heard, wakeMatch));
+                    Log.i(TAG, mic.diagnostic(SpeechLog.partial(BuildConfig.DEBUG, heard), wakeMatch));
                 }
             }
         } finally {
@@ -420,7 +422,9 @@ public final class AssistantService extends Service {
             reply = "Не расслышал";
             Earcons.play(settings.earconsEnabled(), ToneGenerator.TONE_PROP_NACK);
         } else {
-            Log.i(TAG, "heard: " + text);
+            if (SpeechLog.includeText(BuildConfig.DEBUG)) {
+                Log.i(TAG, "heard: " + text);
+            }
             reply = router.executeChain(text);
             Earcons.play(settings.earconsEnabled(), ToneGenerator.TONE_PROP_ACK);
         }

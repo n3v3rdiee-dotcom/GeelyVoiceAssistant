@@ -4,7 +4,6 @@ import android.content.Context;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
-import java.io.FileOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
@@ -224,11 +223,11 @@ public final class UserLibrary {
     }
 
     public boolean importAll(SettingsStore settings, JSONObject root) {
-        if (root == null || !"geely-voice-assistant-backup".equals(root.optString("format"))) {
+        if (!BackupCodec.valid(root)) {
             return false;
         }
-        JSONObject prefs = root.optJSONObject("settings");
-        if (prefs != null) {
+        if (root.has("settings")) {
+            JSONObject prefs = BackupCodec.allowedSettings(root.optJSONObject("settings"));
             android.content.SharedPreferences.Editor editor = settings.raw().edit().clear();
             java.util.Iterator<String> keys = prefs.keys();
             while (keys.hasNext()) {
@@ -253,10 +252,18 @@ public final class UserLibrary {
             }
             editor.commit();
         }
-        writeArray("scripts.json", root.optJSONArray("scripts"));
-        writeArray("shortcuts.json", root.optJSONArray("shortcuts"));
-        writeArray("bookmarks.json", root.optJSONArray("bookmarks"));
-        writeArray("synonyms.json", root.optJSONArray("synonyms"));
+        if (root.has("scripts")) {
+            writeArray("scripts.json", root.optJSONArray("scripts"));
+        }
+        if (root.has("shortcuts")) {
+            writeArray("shortcuts.json", root.optJSONArray("shortcuts"));
+        }
+        if (root.has("bookmarks")) {
+            writeArray("bookmarks.json", root.optJSONArray("bookmarks"));
+        }
+        if (root.has("synonyms")) {
+            writeArray("synonyms.json", root.optJSONArray("synonyms"));
+        }
         JSONObject addresses = root.optJSONObject("addresses");
         if (addresses != null) {
             write("addresses.json", addresses.toString());
@@ -303,10 +310,6 @@ public final class UserLibrary {
     }
 
     private void write(String name, String text) {
-        File file = new File(dir, name);
-        try (FileOutputStream output = new FileOutputStream(file)) {
-            output.write(text.getBytes(StandardCharsets.UTF_8));
-        } catch (Exception ignored) {
-        }
+        AtomicFiles.write(new File(dir, name), text);
     }
 }

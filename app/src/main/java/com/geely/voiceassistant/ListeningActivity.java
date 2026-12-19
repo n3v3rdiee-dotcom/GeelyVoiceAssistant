@@ -142,11 +142,7 @@ public final class ListeningActivity extends Activity {
 
     private void registerStop() {
         IntentFilter filter = new IntentFilter(Actions.SESSION_STOP);
-        if (Build.VERSION.SDK_INT >= 33) {
-            registerReceiver(stopReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
-        } else {
-            registerReceiver(stopReceiver, filter);
-        }
+        registerReceiver(stopReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
         receiverRegistered = true;
     }
 

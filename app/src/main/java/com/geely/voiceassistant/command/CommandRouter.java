@@ -2,6 +2,8 @@ package com.geely.voiceassistant.command;
 
 import android.content.Context;
 import android.util.Log;
+import com.geely.voiceassistant.BuildConfig;
+import com.geely.voiceassistant.SpeechLog;
 import com.geely.voiceassistant.car.CarAdapter;
 import com.geely.voiceassistant.store.SettingsStore;
 import com.geely.voiceassistant.store.UserLibrary;
@@ -98,7 +100,9 @@ public final class CommandRouter {
                 spoken.append(". ");
             }
             spoken.append(piece);
-            Log.i(TAG, "command " + commands.get(i) + " -> " + piece);
+            if (SpeechLog.includeText(BuildConfig.DEBUG)) {
+                Log.i(TAG, "command " + commands.get(i) + " -> " + piece);
+            }
             if (i + 1 < commands.size() && settings.commandGapMs() > 0) {
                 try {
                     Thread.sleep(settings.commandGapMs());
