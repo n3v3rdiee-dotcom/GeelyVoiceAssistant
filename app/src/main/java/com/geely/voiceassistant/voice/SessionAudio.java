@@ -5,6 +5,8 @@ import android.content.Context;
 import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
+import android.os.SystemClock;
+import android.view.KeyEvent;
 import android.media.session.MediaController;
 import android.media.session.MediaSessionManager;
 import android.media.session.PlaybackState;
@@ -26,6 +28,7 @@ public final class SessionAudio {
     private final AudioManager audio;
     private AudioFocusRequest focusRequest;
     private boolean held;
+    private boolean mediaKeyPaused;
     private final List<MediaController> paused = new ArrayList<MediaController>();
 
     public SessionAudio(Context context) {
@@ -42,6 +45,11 @@ public final class SessionAudio {
         requestFocus(SettingsStore.OTHER_AUDIO_PAUSE.equals(mode));
         if (SettingsStore.OTHER_AUDIO_PAUSE.equals(mode)) {
             pausePlaying();
+            if (paused.isEmpty() && audio.isMusicActive()) {
+                dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_PAUSE);
+                mediaKeyPaused = true;
+                Log.i(TAG, "media pause key sent");
+            }
         }
         held = true;
         Log.i(TAG, "other audio held mode=" + mode);
@@ -52,6 +60,11 @@ public final class SessionAudio {
             return;
         }
         resumePaused();
+        if (mediaKeyPaused) {
+            dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY);
+            mediaKeyPaused = false;
+            Log.i(TAG, "media play key sent");
+        }
         abandonFocus();
         held = false;
         Log.i(TAG, "other audio restored");
@@ -110,10 +123,25 @@ public final class SessionAudio {
                     paused.add(controller);
                 }
             }
+            Log.i(TAG, "paused sessions=" + paused.size());
         } catch (SecurityException error) {
             Log.w(TAG, "media pause needs notification access");
+            Log.i(TAG, "paused sessions=0");
         } catch (RuntimeException error) {
             Log.w(TAG, "media pause failed", error);
+        }
+    }
+
+    private void dispatchMediaKey(int keyCode) {
+        if (audio == null) {
+            return;
+        }
+        long now = SystemClock.uptimeMillis();
+        try {
+            audio.dispatchMediaKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0));
+            audio.dispatchMediaKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0));
+        } catch (RuntimeException error) {
+            Log.w(TAG, "media key failed", error);
         }
     }
 

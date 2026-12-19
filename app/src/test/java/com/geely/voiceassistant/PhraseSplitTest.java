@@ -17,4 +17,10 @@ public class PhraseSplitTest {
     public void findsWakePhraseInsidePartialText() {
         Assert.assertTrue(PhraseSplit.containsPhrase("ну ассистент слушай", "ассистент"));
     }
+
+    @Test
+    public void findsDefaultWakePhrase() {
+        Assert.assertTrue(PhraseSplit.containsPhrase("привет джилли", "привет джилли"));
+        Assert.assertTrue(PhraseSplit.containsPhrase("ну привет джилли слушай", "привет джилли"));
+    }
 }

@@ -27,6 +27,7 @@ import com.geely.voiceassistant.voice.PhraseSplit;
 import com.geely.voiceassistant.voice.SessionAudio;
 import com.geely.voiceassistant.voice.Speaker;
 import com.geely.voiceassistant.widget.VoiceWidgetProvider;
+import java.util.List;
 
 /** Foreground voice path: one microphone, wake phrase, listen session, then command text. */
 public final class AssistantService extends Service {
@@ -56,6 +57,7 @@ public final class AssistantService extends Service {
     private volatile boolean debugSession;
     private long sessionDeadline;
     private String sessionHeard = "";
+    private String lastWakeHeard = "";
 
     /** Starts the microphone service only when the mic permission is already granted. */
     public static void startIfAllowed(Context context) {
@@ -143,8 +145,10 @@ public final class AssistantService extends Service {
         if (!engine.start()) {
             Log.w(TAG, engine.status());
         } else {
-            engine.setVocabulary(router.vocabulary(settings.wakePhrase()));
-            Log.i(TAG, engine.status());
+            List<String> phrases = router.vocabulary(settings.wakePhrase());
+            engine.setVocabulary(phrases);
+            engine.resetUtterance();
+            Log.i(TAG, engine.status() + ", vocabulary=" + phrases.size());
         }
     }
 
@@ -179,8 +183,18 @@ public final class AssistantService extends Service {
                 continue;
             }
             engine.accept(buffer, read);
-            String partial = engine.partial();
-            if (PhraseSplit.containsPhrase(partial, settings.wakePhrase())) {
+            String heard = engine.partial();
+            if (engine.endpoint()) {
+                String finished = engine.finishUtterance();
+                if (finished != null && !finished.trim().isEmpty()) {
+                    heard = finished;
+                }
+            }
+            if (heard != null && !heard.trim().isEmpty() && !heard.equals(lastWakeHeard)) {
+                lastWakeHeard = heard;
+                Log.i(TAG, "wake heard: " + heard);
+            }
+            if (PhraseSplit.containsPhrase(heard, settings.wakePhrase())) {
                 engine.resetUtterance();
                 beginSession("wake");
             } else if (engine.endpoint()) {
@@ -209,7 +223,11 @@ public final class AssistantService extends Service {
     }
 
     private boolean pausedWake() {
-        if (CabinMicPolicy.callActive(this) || CabinMicPolicy.namedForeignRecorder(this)) {
+        if (CabinMicPolicy.callActive(this)) {
+            return true;
+        }
+        // A second assistant may keep its own recorder open. Pause only when our capture is actually silenced.
+        if (mic != null && mic.silenced(this) && CabinMicPolicy.namedForeignRecorder(this)) {
             return true;
         }
         return settings.passengerPause() && car.passengerOccupied();
@@ -238,7 +256,7 @@ public final class AssistantService extends Service {
             engine.resetUtterance();
         }
         if (!debugSession) {
-            new Thread(() -> Earcons.play(settings.earconsEnabled(), ToneGenerator.TONE_PROP_BEEP), "gva-earcon").start();
+            new Thread(() -> Earcons.playStart(settings.earconsEnabled()), "gva-earcon").start();
         }
     }
 

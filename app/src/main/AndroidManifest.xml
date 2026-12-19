@@ -94,7 +94,7 @@
         <activity
             android:name=".widget.VoiceWidgetConfigActivity"
             android:exported="true"
-            android:theme="@style/Theme.GeelyVoiceAssistant.Translucent">
+            android:theme="@style/Theme.GeelyVoiceAssistant">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
             </intent-filter>

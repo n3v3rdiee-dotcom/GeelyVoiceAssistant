@@ -1,8 +1,11 @@
 package com.geely.voiceassistant;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Intent;
+import android.net.Uri;
 import android.os.Bundle;
+import android.provider.Settings;
 import android.widget.ArrayAdapter;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -14,18 +17,25 @@ import com.geely.voiceassistant.store.SettingsStore;
 import com.geely.voiceassistant.store.UserLibrary;
 import com.geely.voiceassistant.ui.Graphite;
 import com.geely.voiceassistant.widget.VoiceWidgetProvider;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import org.json.JSONObject;
 
 public final class SettingsActivity extends Activity {
+    private static final int REQUEST_BACKUP = 21;
+    private static final String BACKUP_NAME = "geely-voice-assistant-backup.json";
     private SettingsStore settings;
+    private boolean notificationAccess;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         settings = new SettingsStore(this);
+        notificationAccess = NotificationAccess.enabled(this);
         LinearLayout page = Graphite.page(this, "Настройки");
         page.addView(Graphite.button(this, "Назад", v -> finish()));
 
@@ -86,7 +96,21 @@ public final class SettingsActivity extends Activity {
         sound.addView(Graphite.text(this,
                 "Пока помощник слушает команду и отвечает, чужая музыка приглушается или ставится на паузу и возвращается после сессии.",
                 13, Graphite.MUTED, false));
+        sound.addView(Graphite.text(this,
+                NotificationAccess.enabled(this)
+                        ? "Доступ к уведомлениям включён. Пауза музыки и команды плеера видят медиасессии."
+                        : "Доступ к уведомлениям выключен. Без него пауза чужой музыки и команды плеера не видят медиасессии.",
+                13, Graphite.MUTED, false));
+        sound.addView(Graphite.button(this, "Открыть доступ к уведомлениям",
+                v -> startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))));
         page.addView(sound);
+
+        LinearLayout appearance = Graphite.card(this);
+        appearance.addView(Graphite.text(this, "Оформление", 20, Graphite.TEXT, true));
+        appearance.addView(Graphite.text(this,
+                "Экраны графитовые, под портрет 1440×1920, с нижним отступом под климатическую панель. Светлой темы нет. Карточка виджета берёт тему у Atlas Launcher. Размер текста карточки задаётся при добавлении виджета.",
+                14, Graphite.MUTED, false));
+        page.addView(appearance);
 
         LinearLayout recognition = Graphite.card(this);
         recognition.addView(Graphite.text(this, "Распознавание", 20, Graphite.TEXT, true));
@@ -126,8 +150,30 @@ public final class SettingsActivity extends Activity {
 
         LinearLayout backup = Graphite.card(this);
         backup.addView(Graphite.text(this, "Резервная копия", 20, Graphite.TEXT, true));
+        backup.addView(Graphite.text(this,
+                "В копию входят настройки, скрипты, личные данные и привязки. Файл пишется в каталог приложения.",
+                13, Graphite.MUTED, false));
         backup.addView(Graphite.button(this, "Выгрузить копию", v -> exportBackup()));
+        backup.addView(Graphite.button(this, "Загрузить копию", v -> confirmImportSaved()));
+        backup.addView(Graphite.button(this, "Загрузить копию из файла", v -> pickBackup()));
         page.addView(backup);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (notificationAccess != NotificationAccess.enabled(this)) {
+            recreate();
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQUEST_BACKUP || resultCode != RESULT_OK || data == null || data.getData() == null) {
+            return;
+        }
+        importUri(data.getData());
     }
 
     private LinearLayout seek(String label, int value, int min, int max, IntSink sink) {
@@ -165,7 +211,7 @@ public final class SettingsActivity extends Activity {
     private void exportBackup() {
         try {
             JSONObject backup = new UserLibrary(this).exportAll(settings);
-            File file = new File(getExternalFilesDir(null), "geely-voice-assistant-backup.json");
+            File file = new File(getExternalFilesDir(null), BACKUP_NAME);
             try (FileOutputStream output = new FileOutputStream(file)) {
                 output.write(backup.toString(2).getBytes(StandardCharsets.UTF_8));
             }
@@ -173,6 +219,77 @@ public final class SettingsActivity extends Activity {
         } catch (Exception error) {
             Toast.makeText(this, "Копия не записана", Toast.LENGTH_SHORT).show();
         }
+    }
+
+    private void confirmImportSaved() {
+        File file = new File(getExternalFilesDir(null), BACKUP_NAME);
+        if (!file.isFile()) {
+            Toast.makeText(this, "Сохранённой копии нет", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Загрузить копию")
+                .setMessage("Текущие настройки, скрипты, личные данные и привязки будут заменены.")
+                .setNegativeButton("Отмена", null)
+                .setPositiveButton("Загрузить", (dialog, which) -> importFile(file))
+                .show();
+    }
+
+    private void pickBackup() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("application/json");
+        try {
+            startActivityForResult(intent, REQUEST_BACKUP);
+        } catch (RuntimeException error) {
+            Toast.makeText(this, "Выбор файла недоступен", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void importFile(File file) {
+        try (FileInputStream input = new FileInputStream(file)) {
+            importText(readAll(input));
+        } catch (Exception error) {
+            Toast.makeText(this, "Копия не прочитана", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void importUri(Uri uri) {
+        try (InputStream input = getContentResolver().openInputStream(uri)) {
+            if (input == null) {
+                Toast.makeText(this, "Копия не прочитана", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            importText(readAll(input));
+        } catch (Exception error) {
+            Toast.makeText(this, "Копия не прочитана", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void importText(String text) {
+        try {
+            JSONObject root = new JSONObject(text);
+            if (!new UserLibrary(this).importAll(settings, root)) {
+                Toast.makeText(this, "Это не копия GeelyVoiceAssistant", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            reload();
+            VoiceWidgetProvider.refresh(this);
+            Toast.makeText(this, "Копия загружена", Toast.LENGTH_SHORT).show();
+            recreate();
+        } catch (Exception error) {
+            Toast.makeText(this, "Копия не прочитана", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private static String readAll(InputStream input) throws Exception {
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        byte[] buffer = new byte[4096];
+        int read;
+        while ((read = input.read(buffer)) != -1) {
+            output.write(buffer, 0, read);
+        }
+        return output.toString(StandardCharsets.UTF_8.name());
     }
 
     private interface IntSink {

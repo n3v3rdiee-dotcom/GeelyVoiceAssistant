@@ -5,10 +5,15 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.Gravity;
+import android.view.View;
+import android.view.Window;
+import android.view.WindowManager;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import com.geely.voiceassistant.ui.Graphite;
@@ -43,17 +48,8 @@ public final class ListeningActivity extends Activity {
             finish();
             return;
         }
-        LinearLayout root = new LinearLayout(this);
-        root.setGravity(Gravity.CENTER);
-        root.setBackgroundColor(0x00000000);
-        TextView pill = Graphite.text(this, getString(R.string.listening), 16, Graphite.TEXT, true);
-        GradientDrawable background = new GradientDrawable();
-        background.setColor(0xFF262626);
-        pill.setBackground(background);
-        int pad = Graphite.dp(this, 12);
-        pill.setPadding(pad, pad, pad, pad);
-        root.addView(pill);
-        setContentView(root);
+        prepareWindow();
+        setContentView(island());
         registerStop();
         closeIfIdle();
     }
@@ -78,6 +74,57 @@ public final class ListeningActivity extends Activity {
         super.onNewIntent(intent);
         startListen();
         closeIfIdle();
+    }
+
+    private void prepareWindow() {
+        Window window = getWindow();
+        window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+        window.addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL);
+        window.setLayout(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT);
+        window.setGravity(Gravity.CENTER);
+        if (Build.VERSION.SDK_INT >= 21) {
+            window.setStatusBarColor(Color.TRANSPARENT);
+            window.setNavigationBarColor(Color.TRANSPARENT);
+        }
+        View decor = window.getDecorView();
+        decor.setBackgroundColor(Color.TRANSPARENT);
+        decor.setPadding(0, 0, 0, 0);
+        if (Build.VERSION.SDK_INT >= 30) {
+            window.setDecorFitsSystemWindows(false);
+        }
+    }
+
+    private View island() {
+        LinearLayout root = new LinearLayout(this);
+        root.setGravity(Gravity.CENTER);
+        root.setBackgroundColor(Color.TRANSPARENT);
+        root.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout pill = new LinearLayout(this);
+        pill.setOrientation(LinearLayout.HORIZONTAL);
+        pill.setGravity(Gravity.CENTER_VERTICAL);
+        GradientDrawable background = new GradientDrawable();
+        background.setColor(0xFF262626);
+        background.setCornerRadius(Graphite.dp(this, 22));
+        pill.setBackground(background);
+        int padH = Graphite.dp(this, 14);
+        int padV = Graphite.dp(this, 10);
+        pill.setPadding(padH, padV, padH, padV);
+
+        View dot = new View(this);
+        GradientDrawable mark = new GradientDrawable();
+        mark.setShape(GradientDrawable.OVAL);
+        mark.setColor(0xFF3DDC84);
+        dot.setBackground(mark);
+        int size = Graphite.dp(this, 12);
+        LinearLayout.LayoutParams dotParams = new LinearLayout.LayoutParams(size, size);
+        dotParams.rightMargin = Graphite.dp(this, 8);
+        pill.addView(dot, dotParams);
+        pill.addView(Graphite.text(this, getString(R.string.listening), 16, Graphite.TEXT, true));
+        root.addView(pill);
+        return root;
     }
 
     private void startListen() {

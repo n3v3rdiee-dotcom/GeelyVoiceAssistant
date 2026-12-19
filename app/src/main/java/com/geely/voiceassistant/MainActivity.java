@@ -127,10 +127,19 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private String versionName() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Exception error) {
+            return "0.1-beta";
+        }
+    }
+
     private void showAbout() {
         new android.app.AlertDialog.Builder(this)
                 .setTitle("О приложении")
-                .setMessage("GeelyVoiceAssistant 0.1.0\nПакет com.geely.voiceassistant\nРаспознавание: sherpa-onnx, запасной движок Vosk.\nЛицензия исходного кода: MIT.")
+                .setMessage("GeelyVoiceAssistant " + versionName()
+                        + "\nПакет com.geely.voiceassistant\nРаспознавание: sherpa-onnx, запасной движок Vosk.\nЛицензия исходного кода: MIT.")
                 .setPositiveButton("Закрыть", null)
                 .show();
     }

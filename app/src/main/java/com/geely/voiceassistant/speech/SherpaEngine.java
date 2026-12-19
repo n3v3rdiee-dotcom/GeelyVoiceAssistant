@@ -69,7 +69,7 @@ final class SherpaEngine implements SpeechEngine {
 
     @Override
     public void setVocabulary(List<String> phrases) {
-        // Hotwords stay optional until a cabin measurement. The command dictionary is applied after recognition.
+        // The command dictionary is applied after recognition.
     }
 
     @Override

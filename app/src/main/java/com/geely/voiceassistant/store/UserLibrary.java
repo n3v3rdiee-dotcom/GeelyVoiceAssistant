@@ -251,7 +251,7 @@ public final class UserLibrary {
                     editor.putString(key, String.valueOf(value));
                 }
             }
-            editor.apply();
+            editor.commit();
         }
         writeArray("scripts.json", root.optJSONArray("scripts"));
         writeArray("shortcuts.json", root.optJSONArray("shortcuts"));
