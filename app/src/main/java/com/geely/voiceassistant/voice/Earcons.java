@@ -10,12 +10,11 @@ public final class Earcons {
     private Earcons() {
     }
 
-    /** Short, quiet start cue. The older ToneGenerator beep stays unused for activation. */
+    /** Short, quiet start cue for activation. */
     public static void playStart(boolean enabled) {
         if (!enabled) {
             return;
         }
-        android.util.Log.i("GvaVoice", "start cue");
         int sampleRate = 16000;
         int durationMs = 70;
         int count = sampleRate * durationMs / 1000;
