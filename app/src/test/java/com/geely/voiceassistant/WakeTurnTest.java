@@ -25,4 +25,19 @@ public class WakeTurnTest {
         Assert.assertFalse(turn.matched);
         Assert.assertEquals("", turn.suffix);
     }
+
+    @Test
+    public void closeWakeNameSpellingsStillNeedTheGreeting() {
+        Assert.assertTrue(WakeTurn.of("привет джули", "привет джилли").matched);
+        Assert.assertTrue(WakeTurn.of("привет джиль", "привет джилли").matched);
+        Assert.assertTrue(WakeTurn.of("привет джили", "привет джилли").matched);
+        Assert.assertTrue(WakeTurn.of("привет джулли, включи кондиционер", "привет джилли").matched);
+        Assert.assertEquals("включи кондиционер",
+                WakeTurn.of("привет джулли, включи кондиционер", "привет джилли").suffix);
+        Assert.assertFalse(WakeTurn.of("джули", "привет джилли").matched);
+        Assert.assertFalse(WakeTurn.of("джиль", "привет джилли").matched);
+        Assert.assertFalse(WakeTurn.of("джилли", "привет джилли").matched);
+        Assert.assertFalse(WakeTurn.of("привет", "привет джилли").matched);
+        Assert.assertFalse(WakeTurn.of("привет джиллинг", "привет джилли").matched);
+    }
 }

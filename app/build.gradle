@@ -17,9 +17,21 @@ android {
         }
     }
 
+    def localKeystore = rootProject.file("local/keystore.properties")
+    def localKeystoreProperties = new Properties()
+    if (localKeystore.exists()) {
+        localKeystore.withInputStream { localKeystoreProperties.load(it) }
+    }
     def releaseStore = providers.environmentVariable("GVA_KEYSTORE").orNull
-    if (releaseStore) {
-        signingConfigs {
+    signingConfigs {
+        if (localKeystore.exists()) {
+            production {
+                storeFile = rootProject.file(localKeystoreProperties["storeFile"])
+                storePassword = localKeystoreProperties["storePassword"]
+                keyAlias = localKeystoreProperties["keyAlias"]
+                keyPassword = localKeystoreProperties["keyPassword"]
+            }
+        } else if (releaseStore) {
             production {
                 storeFile = file(releaseStore)
                 storePassword = providers.environmentVariable("GVA_STORE_PASSWORD").get()
@@ -31,7 +43,7 @@ android {
 
     buildTypes {
         release {
-            if (releaseStore) {
+            if (localKeystore.exists() || releaseStore) {
                 signingConfig = signingConfigs.production
             }
             minifyEnabled false

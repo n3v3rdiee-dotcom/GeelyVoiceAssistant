@@ -1,16 +1,27 @@
 package com.geely.voiceassistant;
 
+import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.Context;
 import android.content.Intent;
+import android.content.res.Configuration;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
-import android.widget.ArrayAdapter;
+import android.window.OnBackInvokedCallback;
+import android.window.OnBackInvokedDispatcher;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.SeekBar;
-import android.widget.Spinner;
+import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 import com.geely.voiceassistant.store.AtomicFiles;
@@ -25,130 +36,79 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import org.json.JSONObject;
 
+/** Grouped settings menu in the Atlas graphite layout. Every earlier control stays reachable. */
 public final class SettingsActivity extends Activity {
     private static final int REQUEST_BACKUP = 21;
     private static final String BACKUP_NAME = "geely-voice-assistant-backup.json";
+    private static final String EXTRA_SECTION = "section";
+    private static final int ON_ACCENT = 0xFF071014;
+    /** Atlas settings on this head unit use the same default interface scale. */
+    private static final int SETTINGS_SCALE_TENTHS = 15;
+
     private SettingsStore settings;
     private boolean notificationAccess;
+    private String section;
+    private OnBackInvokedCallback backCallback;
+
+    @Override
+    protected void attachBaseContext(Context base) {
+        Configuration configuration = new Configuration(base.getResources().getConfiguration());
+        int densityDpi = configuration.densityDpi;
+        if (densityDpi == Configuration.DENSITY_DPI_UNDEFINED) {
+            densityDpi = base.getResources().getDisplayMetrics().densityDpi;
+        }
+        configuration.densityDpi = Math.round(densityDpi * SETTINGS_SCALE_TENTHS / 10f);
+        super.attachBaseContext(base.createConfigurationContext(configuration));
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         settings = new SettingsStore(this);
         notificationAccess = NotificationAccess.enabled(this);
-        LinearLayout page = Graphite.page(this, "Настройки");
-        page.addView(Graphite.button(this, "Назад", v -> finish()));
-
-        LinearLayout wake = Graphite.card(this);
-        wake.addView(Graphite.text(this, "Активация", 20, Graphite.TEXT, true));
-        wake.addView(Graphite.toggle(this, "Слушать фразу активации", settings.wakeEnabled(), (b, checked) -> {
-            settings.setWakeEnabled(checked);
-            sendBroadcast(new Intent(Actions.WAKE_CHANGED).setPackage(getPackageName()));
-            VoiceWidgetProvider.refresh(this);
-        }));
-        EditText phrase = new EditText(this);
-        phrase.setText(settings.wakePhrase());
-        phrase.setTextColor(Graphite.TEXT);
-        phrase.setHint("Фраза активации");
-        phrase.setHintTextColor(Graphite.MUTED);
-        wake.addView(phrase);
-        wake.addView(Graphite.button(this, "Сохранить фразу", v -> {
-            settings.setWakePhrase(phrase.getText().toString());
-            VoiceWidgetProvider.refresh(this);
-            reload();
-        }));
-        wake.addView(Graphite.toggle(this, "Пауза, если занято пассажирское сиденье", settings.passengerPause(),
-                (b, checked) -> settings.setPassengerPause(checked)));
-        page.addView(wake);
-
-        LinearLayout speech = Graphite.card(this);
-        speech.addView(Graphite.text(this, "Речь", 20, Graphite.TEXT, true));
-        speech.addView(Graphite.toggle(this, "Произносить ответ", settings.ttsEnabled(),
-                (b, checked) -> settings.setTtsEnabled(checked)));
-        speech.addView(Graphite.text(this,
-                "По умолчанию ответ команды показывается уведомлением. Речь включается этим переключателем.",
-                13, Graphite.MUTED, false));
-        speech.addView(Graphite.toggle(this, "Короткие ответы", settings.shortReplies(),
-                (b, checked) -> settings.setShortReplies(checked)));
-        page.addView(speech);
-
-        LinearLayout sound = Graphite.card(this);
-        sound.addView(Graphite.text(this, "Звук", 20, Graphite.TEXT, true));
-        sound.addView(Graphite.toggle(this, "Сигналы начала и конца", settings.earconsEnabled(),
-                (b, checked) -> settings.setEarconsEnabled(checked)));
-        sound.addView(Graphite.text(this, "Другой звук во время слушания", 16, Graphite.TEXT, false));
-        Spinner audio = new Spinner(this);
-        ArrayAdapter<String> audioAdapter = new ArrayAdapter<String>(this, android.R.layout.simple_spinner_dropdown_item,
-                new String[] {"Приглушать", "Ставить на паузу", "Не трогать"});
-        audio.setAdapter(audioAdapter);
-        String mode = settings.otherAudioMode();
-        audio.setSelection(SettingsStore.OTHER_AUDIO_PAUSE.equals(mode) ? 1 : SettingsStore.OTHER_AUDIO_OFF.equals(mode) ? 2 : 0);
-        audio.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
-            @Override
-            public void onItemSelected(android.widget.AdapterView<?> parent, android.view.View view, int position, long id) {
-                settings.setOtherAudioMode(position == 1
-                        ? SettingsStore.OTHER_AUDIO_PAUSE
-                        : position == 2 ? SettingsStore.OTHER_AUDIO_OFF : SettingsStore.OTHER_AUDIO_DUCK);
-            }
-            @Override public void onNothingSelected(android.widget.AdapterView<?> parent) { }
-        });
-        sound.addView(audio);
-        sound.addView(Graphite.text(this,
-                "Пока помощник слушает команду и отвечает, чужая музыка приглушается или ставится на паузу и возвращается после сессии.",
-                13, Graphite.MUTED, false));
-        sound.addView(Graphite.text(this,
-                NotificationAccess.enabled(this)
-                        ? "Доступ к уведомлениям включён. Пауза музыки и команды плеера видят медиасессии."
-                        : "Доступ к уведомлениям выключен. Без него пауза чужой музыки и команды плеера не видят медиасессии.",
-                13, Graphite.MUTED, false));
-        sound.addView(Graphite.button(this, "Открыть доступ к уведомлениям",
-                v -> startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))));
-        page.addView(sound);
-
-        LinearLayout appearance = Graphite.card(this);
-        appearance.addView(Graphite.text(this, "Оформление", 20, Graphite.TEXT, true));
-        appearance.addView(Graphite.text(this,
-                "Экраны графитовые, под портрет 1440×1920, с нижним отступом под климатическую панель. Светлой темы нет. Карточка виджета берёт тему у Atlas Launcher. Размер текста карточки задаётся при добавлении виджета.",
-                14, Graphite.MUTED, false));
-        page.addView(appearance);
-
-        LinearLayout recognition = Graphite.card(this);
-        recognition.addView(Graphite.text(this, "Распознавание", 20, Graphite.TEXT, true));
-        recognition.addView(seek("Таймаут слушания, мс", settings.listenTimeoutMs(), 3000, 20000, settings::setListenTimeoutMs));
-        recognition.addView(seek("Задержка итога, мс", settings.resultDelayMs(), 0, 2000, settings::setResultDelayMs));
-        recognition.addView(seek("Пауза между командами, мс", settings.commandGapMs(), 0, 3000, settings::setCommandGapMs));
-        recognition.addView(Graphite.toggle(this, "Шумоподавление", settings.noiseSuppress(),
-                (b, checked) -> settings.setNoiseSuppress(checked)));
-        recognition.addView(Graphite.toggle(this, "Эхоподавление", settings.echoCancel(),
-                (b, checked) -> settings.setEchoCancel(checked)));
-        recognition.addView(Graphite.button(this, "Пересобрать словарь", v -> {
-            reload();
-            Toast.makeText(this, "Словарь пересобран", Toast.LENGTH_SHORT).show();
-        }));
-        page.addView(recognition);
-
-        LinearLayout service = Graphite.card(this);
-        service.addView(Graphite.text(this, "Сервис", 20, Graphite.TEXT, true));
-        service.addView(Graphite.toggle(this, "Запускать после загрузки", settings.autostart(),
-                (b, checked) -> settings.setAutostart(checked)));
-        if (android.os.Build.VERSION.SDK_INT >= 30) {
-            service.addView(Graphite.text(this,
-                    "Если система ограничит доступ к микрофону, откройте помощник из уведомления.",
-                    14, Graphite.MUTED, false));
+        section = getIntent() == null ? null : getIntent().getStringExtra(EXTRA_SECTION);
+        if (section == null || section.isEmpty()) {
+            showMenu();
+        } else {
+            showSection(section);
         }
-        service.addView(Graphite.button(this, "Приложения по умолчанию",
-                v -> startActivity(new Intent(this, AppDefaultsActivity.class))));
-        page.addView(service);
+        if (Build.VERSION.SDK_INT >= 33) {
+            backCallback = this::navigateBack;
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCallback);
+        }
+    }
 
-        LinearLayout backup = Graphite.card(this);
-        backup.addView(Graphite.text(this, "Резервная копия", 20, Graphite.TEXT, true));
-        backup.addView(Graphite.text(this,
-                "В копию входят настройки, скрипты, личные данные и привязки. Файл пишется в каталог приложения.",
-                13, Graphite.MUTED, false));
-        backup.addView(Graphite.button(this, "Выгрузить копию", v -> exportBackup()));
-        backup.addView(Graphite.button(this, "Загрузить копию", v -> confirmImportSaved()));
-        backup.addView(Graphite.button(this, "Загрузить копию из файла", v -> pickBackup()));
-        page.addView(backup);
+    @Override
+    protected void onDestroy() {
+        if (Build.VERSION.SDK_INT >= 33 && backCallback != null) {
+            getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(backCallback);
+            backCallback = null;
+        }
+        super.onDestroy();
+    }
+
+    @Override
+    @SuppressLint("GestureBackNavigation")
+    public void onBackPressed() {
+        if (!navigateBack()) {
+            super.onBackPressed();
+        }
+    }
+
+    private boolean navigateBack() {
+        if (section != null && !section.isEmpty()) {
+            section = null;
+            showMenu();
+            return true;
+        }
+        return false;
+    }
+
+    private void leaveOrBack() {
+        if (!navigateBack()) {
+            finish();
+        }
     }
 
     @Override
@@ -166,6 +126,316 @@ public final class SettingsActivity extends Activity {
             return;
         }
         importUri(data.getData());
+    }
+
+    private void showMenu() {
+        LinearLayout page = page("Настройки");
+        page.addView(hint("Выберите группу. Каждый пункт открывает свои переключатели и кнопки."));
+
+        LinearLayout listening = group(page, "Слушание");
+        listening.addView(menuRow("Активация", wakeSummary(), () -> openSection("wake")));
+        listening.addView(menuRow("Распознавание", "Таймаут, пауза и обработка звука", () -> openSection("recognition")));
+
+        LinearLayout reply = group(page, "Ответ");
+        reply.addView(menuRow("Речь", settings.ttsEnabled() ? "Ответ произносится" : "Ответ показывается уведомлением",
+                () -> openSection("speech")));
+        reply.addView(menuRow("Звук", audioSummary(), () -> openSection("sound")));
+
+        LinearLayout system = group(page, "Система");
+        system.addView(menuRow("Сервис", settings.autostart() ? "Запуск после загрузки включён" : "Запуск после загрузки выключен",
+                () -> openSection("service")));
+        system.addView(menuRow("Приложения по умолчанию", "Браузер, плеер, навигация и звонки",
+                () -> startActivity(new Intent(this, AppDefaultsActivity.class))));
+        system.addView(menuRow("Оформление", "Графитовые экраны и карточка виджета", () -> openSection("appearance")));
+
+        LinearLayout data = group(page, "Данные");
+        data.addView(menuRow("Резервная копия", "Настройки, скрипты, личные данные и привязки",
+                () -> openSection("backup")));
+    }
+
+    private void showSection(String id) {
+        if ("wake".equals(id)) {
+            showWake();
+        } else if ("recognition".equals(id)) {
+            showRecognition();
+        } else if ("speech".equals(id)) {
+            showSpeech();
+        } else if ("sound".equals(id)) {
+            showSound();
+        } else if ("service".equals(id)) {
+            showService();
+        } else if ("appearance".equals(id)) {
+            showAppearance();
+        } else if ("backup".equals(id)) {
+            showBackup();
+        } else {
+            section = null;
+            showMenu();
+        }
+    }
+
+    private void showWake() {
+        LinearLayout page = page("Активация");
+        LinearLayout card = card(page, "Фраза", "Помощник ждёт эту фразу, пока слушание включено.");
+        card.addView(toggle("Слушать фразу активации", settings.wakeEnabled(), checked -> {
+            settings.setWakeEnabled(checked);
+            sendBroadcast(new Intent(Actions.WAKE_CHANGED).setPackage(getPackageName()));
+            VoiceWidgetProvider.refresh(this);
+        }));
+        EditText phrase = field(settings.wakePhrase(), "Фраза активации");
+        card.addView(phrase, top(10));
+        card.addView(button("Сохранить фразу", v -> {
+            settings.setWakePhrase(phrase.getText().toString());
+            VoiceWidgetProvider.refresh(this);
+            reload();
+            recreate();
+        }), top(10));
+        card.addView(toggle("Пауза, если занято пассажирское сиденье", settings.passengerPause(),
+                settings::setPassengerPause));
+    }
+
+    private void showRecognition() {
+        LinearLayout page = page("Распознавание");
+        LinearLayout card = card(page, "Слушание команды", "Сроки считаются в миллисекундах.");
+        card.addView(seek("Таймаут слушания, мс", settings.listenTimeoutMs(), 3000, 20000, settings::setListenTimeoutMs));
+        card.addView(seek("Задержка итога, мс", settings.resultDelayMs(), 0, 2000, settings::setResultDelayMs));
+        card.addView(seek("Пауза между командами, мс", settings.commandGapMs(), 0, 3000, settings::setCommandGapMs));
+        card.addView(toggle("Шумоподавление", settings.noiseSuppress(), settings::setNoiseSuppress));
+        card.addView(toggle("Эхоподавление", settings.echoCancel(), settings::setEchoCancel));
+        card.addView(button("Пересобрать словарь", v -> {
+            reload();
+            Toast.makeText(this, "Словарь пересобран", Toast.LENGTH_SHORT).show();
+        }), top(10));
+    }
+
+    private void showSpeech() {
+        LinearLayout page = page("Речь");
+        LinearLayout card = card(page, "Ответ",
+                "По умолчанию ответ команды показывается уведомлением. Речь включается этим переключателем.");
+        card.addView(toggle("Произносить ответ", settings.ttsEnabled(), settings::setTtsEnabled));
+        card.addView(toggle("Короткие ответы", settings.shortReplies(), settings::setShortReplies));
+    }
+
+    private void showSound() {
+        LinearLayout page = page("Звук");
+        LinearLayout card = card(page, "Во время слушания",
+                "Пока помощник слушает команду и отвечает, чужая музыка приглушается или ставится на паузу и возвращается после сессии.");
+        card.addView(toggle("Сигнал начала", settings.earconsEnabled(), settings::setEarconsEnabled));
+        card.addView(label("Другой звук во время слушания"), top(12));
+        String mode = settings.otherAudioMode();
+        int selected = SettingsStore.OTHER_AUDIO_PAUSE.equals(mode) ? 1
+                : SettingsStore.OTHER_AUDIO_OFF.equals(mode) ? 2 : 0;
+        card.addView(choice(new String[] {"Приглушать", "Ставить на паузу", "Не трогать"}, selected, index ->
+                settings.setOtherAudioMode(index == 1
+                        ? SettingsStore.OTHER_AUDIO_PAUSE
+                        : index == 2 ? SettingsStore.OTHER_AUDIO_OFF : SettingsStore.OTHER_AUDIO_DUCK)), top(8));
+        card.addView(hint(NotificationAccess.enabled(this)
+                ? "Доступ к уведомлениям включён. Пауза музыки и команды плеера видят медиасессии."
+                : "Доступ к уведомлениям выключен. Без него пауза чужой музыки и команды плеера не видят медиасессии."));
+        card.addView(button("Открыть доступ к уведомлениям",
+                v -> startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))), top(10));
+    }
+
+    private void showService() {
+        LinearLayout page = page("Сервис");
+        LinearLayout card = card(page, "Служба", null);
+        card.addView(toggle("Запускать после загрузки", settings.autostart(), settings::setAutostart));
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            card.addView(hint("Если система ограничит доступ к микрофону, откройте помощник из уведомления."));
+        }
+        card.addView(button("Приложения по умолчанию",
+                v -> startActivity(new Intent(this, AppDefaultsActivity.class))), top(10));
+    }
+
+    private void showAppearance() {
+        LinearLayout page = page("Оформление");
+        card(page, "Экраны",
+                "Экраны графитовые, под портрет 1440×1920, с нижним отступом под климатическую панель. Светлой темы нет. Карточка виджета берёт тему у Atlas Launcher. Размер текста карточки задаётся при добавлении виджета.");
+    }
+
+    private void showBackup() {
+        LinearLayout page = page("Резервная копия");
+        LinearLayout card = card(page, "Файл",
+                "В копию входят настройки, скрипты, личные данные и привязки. Файл пишется в каталог приложения.");
+        card.addView(button("Выгрузить копию", v -> exportBackup()), top(8));
+        card.addView(button("Загрузить копию", v -> confirmImportSaved()), top(8));
+        card.addView(button("Загрузить копию из файла", v -> pickBackup()), top(8));
+    }
+
+    private void openSection(String id) {
+        section = id;
+        showSection(id);
+    }
+
+    private LinearLayout page(String title) {
+        getWindow().getDecorView().setBackgroundColor(Graphite.BG);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(Graphite.BG);
+
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.VERTICAL);
+        header.setPadding(dp(24), dp(16), dp(24), dp(12));
+        LinearLayout titleRow = new LinearLayout(this);
+        titleRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView back = Graphite.text(this, "‹", 28, Graphite.TEXT, false);
+        back.setGravity(Gravity.CENTER);
+        back.setMinWidth(dp(48));
+        back.setMinHeight(dp(48));
+        back.setContentDescription("Назад");
+        back.setOnClickListener(v -> leaveOrBack());
+        titleRow.addView(back);
+        titleRow.addView(Graphite.text(this, title, 24, Graphite.TEXT, true));
+        header.addView(titleRow);
+        root.addView(header);
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        LinearLayout column = new LinearLayout(this);
+        column.setOrientation(LinearLayout.VERTICAL);
+        column.setPadding(dp(24), dp(4), dp(24), dp(150));
+        scroll.addView(column, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        setContentView(root);
+        return column;
+    }
+
+    private LinearLayout group(LinearLayout page, String title) {
+        TextView label = Graphite.text(this, title, 14, Graphite.MUTED, true);
+        label.setPadding(0, dp(8), 0, dp(8));
+        page.addView(label);
+        LinearLayout card = cardShell();
+        page.addView(card);
+        return card;
+    }
+
+    private LinearLayout card(LinearLayout page, String title, String description) {
+        LinearLayout card = cardShell();
+        card.addView(Graphite.text(this, title, 20, Graphite.TEXT, true));
+        if (description != null) {
+            card.addView(hint(description));
+        }
+        page.addView(card);
+        return card;
+    }
+
+    private LinearLayout cardShell() {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(20), dp(18), dp(20), dp(18));
+        card.setBackground(rounded(Graphite.CARD, 8));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        params.bottomMargin = dp(12);
+        card.setLayoutParams(params);
+        return card;
+    }
+
+    private View menuRow(String title, String subtitle, Runnable open) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(14), dp(14), dp(14), dp(14));
+        row.setBackground(rounded(Graphite.RAISED, 8));
+        row.setClickable(true);
+        row.setOnClickListener(v -> open.run());
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        texts.addView(Graphite.text(this, title, 16, Graphite.TEXT, true));
+        if (subtitle != null && !subtitle.isEmpty()) {
+            TextView detail = Graphite.text(this, subtitle, 13, Graphite.MUTED, false);
+            detail.setPadding(0, dp(2), 0, 0);
+            texts.addView(detail);
+        }
+        row.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(Graphite.text(this, "›", 22, Graphite.ACCENT, false));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        if (((LinearLayout) row.getParent()) != null) {
+            params.topMargin = dp(8);
+        }
+        row.setLayoutParams(params);
+        // First row in a group sits closer to the card edge; later rows get a gap when attached.
+        row.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            @Override public void onViewAttachedToWindow(View view) {
+                ViewGroup parent = (ViewGroup) view.getParent();
+                if (parent != null && parent.indexOfChild(view) > 0) {
+                    LinearLayout.LayoutParams attached = (LinearLayout.LayoutParams) view.getLayoutParams();
+                    attached.topMargin = dp(8);
+                    view.setLayoutParams(attached);
+                }
+            }
+            @Override public void onViewDetachedFromWindow(View view) { }
+        });
+        return row;
+    }
+
+    private Switch toggle(String label, boolean checked, BoolSink sink) {
+        Switch view = new Switch(this);
+        view.setText(label);
+        view.setTextColor(Graphite.TEXT);
+        view.setTextSize(15);
+        view.setChecked(checked);
+        view.setPadding(0, dp(10), 0, dp(4));
+        view.setOnCheckedChangeListener((button, value) -> sink.set(value));
+        return view;
+    }
+
+    private LinearLayout choice(String[] options, int selected, IntSink sink) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        TextView[] segments = new TextView[options.length];
+        for (int i = 0; i < options.length; i++) {
+            int index = i;
+            TextView segment = Graphite.text(this, options[i], 14, Graphite.TEXT, false);
+            segment.setGravity(Gravity.CENTER);
+            segment.setMaxLines(1);
+            segment.setPadding(dp(8), dp(11), dp(8), dp(11));
+            segment.setClickable(true);
+            paintSegment(segment, i == selected);
+            segment.setOnClickListener(v -> {
+                for (int j = 0; j < segments.length; j++) {
+                    paintSegment(segments[j], j == index);
+                }
+                sink.set(index);
+            });
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            if (i > 0) {
+                params.leftMargin = dp(6);
+            }
+            row.addView(segment, params);
+            segments[i] = segment;
+        }
+        return row;
+    }
+
+    private void paintSegment(TextView segment, boolean selected) {
+        segment.setBackground(rounded(selected ? Graphite.ACCENT : Graphite.RAISED, 8));
+        segment.setTextColor(selected ? ON_ACCENT : Graphite.TEXT);
+    }
+
+    private TextView button(String label, View.OnClickListener click) {
+        TextView button = Graphite.text(this, label, 14, Graphite.TEXT, false);
+        button.setGravity(Gravity.CENTER);
+        button.setPadding(dp(16), dp(12), dp(16), dp(12));
+        button.setBackground(rounded(Graphite.RAISED, 8));
+        button.setClickable(true);
+        button.setOnClickListener(click);
+        return button;
+    }
+
+    private EditText field(String value, String hint) {
+        EditText input = new EditText(this);
+        input.setText(value);
+        input.setTextColor(Graphite.TEXT);
+        input.setHint(hint);
+        input.setHintTextColor(Graphite.MUTED);
+        input.setTextSize(16);
+        input.setPadding(dp(14), dp(12), dp(14), dp(12));
+        input.setBackground(rounded(Graphite.RAISED, 12));
+        return input;
     }
 
     private LinearLayout seek(String label, int value, int min, int max, IntSink sink) {
@@ -188,7 +458,42 @@ public final class SettingsActivity extends Activity {
         });
         box.addView(caption);
         box.addView(bar);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        params.topMargin = dp(8);
+        box.setLayoutParams(params);
         return box;
+    }
+
+    private TextView hint(String text) {
+        TextView view = Graphite.text(this, text, 13, Graphite.MUTED, false);
+        view.setPadding(0, dp(6), 0, dp(4));
+        view.setLineSpacing(0, 1.15f);
+        return view;
+    }
+
+    private TextView label(String text) {
+        TextView view = Graphite.text(this, text, 14, Graphite.MUTED, true);
+        view.setTypeface(Typeface.DEFAULT_BOLD);
+        return view;
+    }
+
+    private String wakeSummary() {
+        if (!settings.wakeEnabled()) {
+            return "Слушание фразы выключено";
+        }
+        return "Фраза «" + settings.wakePhrase() + "»";
+    }
+
+    private String audioSummary() {
+        String mode = settings.otherAudioMode();
+        if (SettingsStore.OTHER_AUDIO_PAUSE.equals(mode)) {
+            return "Музыка ставится на паузу";
+        }
+        if (SettingsStore.OTHER_AUDIO_OFF.equals(mode)) {
+            return "Чужой звук не трогается";
+        }
+        return "Музыка приглушается";
     }
 
     private void reload() {
@@ -287,7 +592,29 @@ public final class SettingsActivity extends Activity {
         return output.toString(StandardCharsets.UTF_8.name());
     }
 
+    private LinearLayout.LayoutParams top(int marginDp) {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        params.topMargin = dp(marginDp);
+        return params;
+    }
+
+    private GradientDrawable rounded(int color, int radiusDp) {
+        GradientDrawable background = new GradientDrawable();
+        background.setColor(color);
+        background.setCornerRadius(dp(radiusDp));
+        return background;
+    }
+
+    private int dp(int value) {
+        return Graphite.dp(this, value);
+    }
+
     private interface IntSink {
         void set(int value);
+    }
+
+    private interface BoolSink {
+        void set(boolean value);
     }
 }

@@ -67,7 +67,7 @@ public final class SettingsStore {
     }
 
     public int resultDelayMs() {
-        return clamp(prefs.getInt("result_delay_ms", 350), 0, 2000);
+        return clamp(prefs.getInt("result_delay_ms", 0), 0, 2000);
     }
 
     public void setResultDelayMs(int value) {

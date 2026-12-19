@@ -9,3 +9,5 @@ captures/
 *.jks
 *.keystore
 *.p12
+local/
+keystore.properties

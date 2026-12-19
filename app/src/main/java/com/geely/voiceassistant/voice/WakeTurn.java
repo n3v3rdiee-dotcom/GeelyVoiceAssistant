@@ -11,8 +11,8 @@ public final class WakeTurn {
     }
 
     public static WakeTurn of(String heard, String wakePhrase) {
-        String heardNorm = PhraseSplit.normalize(heard);
         String wakeNorm = PhraseSplit.normalize(wakePhrase);
+        String heardNorm = WakeName.canonicalize(PhraseSplit.normalize(heard), wakeNorm);
         if (!PhraseSplit.containsNormalizedPhrase(heardNorm, wakeNorm)) {
             return new WakeTurn(false, "");
         }

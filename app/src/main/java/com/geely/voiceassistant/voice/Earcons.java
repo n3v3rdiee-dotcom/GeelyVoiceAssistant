@@ -2,9 +2,7 @@ package com.geely.voiceassistant.voice;
 
 import android.media.AudioAttributes;
 import android.media.AudioFormat;
-import android.media.AudioManager;
 import android.media.AudioTrack;
-import android.media.ToneGenerator;
 
 public final class Earcons {
     private Earcons() {
@@ -54,23 +52,6 @@ public final class Earcons {
         } finally {
             if (track != null) {
                 track.release();
-            }
-        }
-    }
-
-    public static void play(boolean enabled, int tone) {
-        if (!enabled) {
-            return;
-        }
-        ToneGenerator generator = null;
-        try {
-            generator = new ToneGenerator(AudioManager.STREAM_MUSIC, 45);
-            generator.startTone(tone, 90);
-            Thread.sleep(110);
-        } catch (Exception ignored) {
-        } finally {
-            if (generator != null) {
-                generator.release();
             }
         }
     }

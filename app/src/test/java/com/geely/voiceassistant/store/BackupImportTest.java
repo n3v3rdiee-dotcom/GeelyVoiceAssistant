@@ -1,0 +1,98 @@
+package com.geely.voiceassistant.store;
+
+import com.geely.voiceassistant.store.AtomicFiles;
+import com.geely.voiceassistant.store.BackupCodec;
+import com.geely.voiceassistant.store.BackupImport;
+import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import org.junit.Assert;
+import org.junit.Test;
+
+public class BackupImportTest {
+    @Test
+    public void failedImportLeavesThePreviousFilesAndSettings() throws Exception {
+        File dir = Files.createTempDirectory("gva-backup").toFile();
+        Assert.assertTrue(AtomicFiles.write(new File(dir, "scripts.json"), "[{\"phrase\":\"старый\"}]"));
+        Assert.assertTrue(AtomicFiles.write(new File(dir, "shortcuts.json"), "[]"));
+        MemoryPreferences prefs = new MemoryPreferences();
+        prefs.values.put("wake_phrase", "привет джилли");
+        prefs.values.put("tts_enabled", Boolean.FALSE);
+
+        JSONObject root = new JSONObject()
+                .put("format", BackupCodec.FORMAT)
+                .put("version", 1)
+                .put("settings", new JSONObject().put("wake_phrase", "новая фраза").put("tts_enabled", true))
+                .put("scripts", new JSONArray().put(new JSONObject().put("phrase", "новый")))
+                .put("shortcuts", new JSONArray().put(new JSONObject().put("phrase", "ярлык")));
+
+        BackupImport.writer = (file, text) -> {
+            if (file.getName().equals("shortcuts.json") && !file.getParentFile().getName().equals("import-staging")) {
+                return false;
+            }
+            return AtomicFiles.write(file, text);
+        };
+        try {
+            BackupImport.apply(dir, prefs, root);
+            Assert.fail("import should fail");
+        } catch (RuntimeException expected) {
+            Assert.assertTrue(expected.getMessage().contains("shortcuts"));
+        } finally {
+            BackupImport.writer = AtomicFiles::write;
+        }
+
+        Assert.assertEquals("[{\"phrase\":\"старый\"}]",
+                new String(Files.readAllBytes(new File(dir, "scripts.json").toPath()), StandardCharsets.UTF_8));
+        Assert.assertEquals("привет джилли", prefs.values.get("wake_phrase"));
+        Assert.assertEquals(Boolean.FALSE, prefs.values.get("tts_enabled"));
+        Assert.assertFalse(new File(dir, "import-staging").exists());
+    }
+
+    @Test
+    public void invalidBackupDoesNotChangeStoredData() throws Exception {
+        File dir = Files.createTempDirectory("gva-backup-invalid").toFile();
+        Assert.assertTrue(AtomicFiles.write(new File(dir, "scripts.json"), "[]"));
+        MemoryPreferences prefs = new MemoryPreferences();
+        prefs.values.put("wake_phrase", "привет джилли");
+        JSONObject root = new JSONObject().put("format", "other").put("version", 1);
+        Assert.assertFalse(BackupImport.apply(dir, prefs, root));
+        Assert.assertEquals("[]",
+                new String(Files.readAllBytes(new File(dir, "scripts.json").toPath()), StandardCharsets.UTF_8));
+        Assert.assertEquals("привет джилли", prefs.values.get("wake_phrase"));
+    }
+
+    private static final class MemoryPreferences implements BackupImport.Preferences {
+        final Map<String, Object> values = new LinkedHashMap<String, Object>();
+
+        @Override
+        public Map<String, ?> snapshot() {
+            return new LinkedHashMap<String, Object>(values);
+        }
+
+        @Override
+        public boolean replace(JSONObject settings) {
+            values.clear();
+            java.util.Iterator<String> keys = settings.keys();
+            while (keys.hasNext()) {
+                String key = keys.next();
+                values.put(key, settings.opt(key));
+            }
+            return true;
+        }
+
+        @Override
+        public boolean restore(Map<String, ?> snapshot) {
+            values.clear();
+            if (snapshot != null) {
+                for (Map.Entry<String, ?> entry : snapshot.entrySet()) {
+                    values.put(entry.getKey(), entry.getValue());
+                }
+            }
+            return true;
+        }
+    }
+}

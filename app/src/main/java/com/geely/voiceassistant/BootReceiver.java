@@ -53,14 +53,15 @@ public final class BootReceiver extends BroadcastReceiver {
             NotificationManager manager = context.getSystemService(NotificationManager.class);
             manager.createNotificationChannel(new NotificationChannel("voice-start",
                     context.getString(R.string.start_channel), NotificationManager.IMPORTANCE_DEFAULT));
-            PendingIntent open = PendingIntent.getActivity(context, START_PROMPT,
-                    new Intent(context, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            // A tap on this notification is an allowed microphone start on Android 11.
+            PendingIntent enable = PendingIntent.getForegroundService(context, START_PROMPT,
+                    new Intent(context, AssistantService.class).setAction(AssistantService.ACTION_ENABLE_MIC),
                     PendingIntent.FLAG_IMMUTABLE);
             manager.notify(START_PROMPT, new Notification.Builder(context, "voice-start")
                     .setSmallIcon(R.drawable.ic_notification)
                     .setContentTitle(context.getString(R.string.notification_channel))
                     .setContentText(hint)
-                    .setContentIntent(open)
+                    .setContentIntent(enable)
                     .setOnlyAlertOnce(true)
                     .setAutoCancel(true)
                     .build());

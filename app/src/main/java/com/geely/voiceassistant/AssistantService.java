@@ -9,7 +9,8 @@ import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
-import android.media.ToneGenerator;
+import android.content.pm.ServiceInfo;
+import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
@@ -28,6 +29,7 @@ import com.geely.voiceassistant.voice.PollGate;
 import com.geely.voiceassistant.voice.WakeInput;
 import com.geely.voiceassistant.voice.SessionAudio;
 import com.geely.voiceassistant.voice.Speaker;
+import com.geely.voiceassistant.voice.StopListen;
 import com.geely.voiceassistant.voice.VoiceChain;
 import com.geely.voiceassistant.voice.WakeTurn;
 import com.geely.voiceassistant.voice.WavPcm;
@@ -40,6 +42,7 @@ public final class AssistantService extends Service {
     private static final String TAG = "GvaVoice";
     public static final String ACTION_WIDGET_LISTEN = "widget-listen";
     public static final String ACTION_LISTEN = "listen";
+    public static final String ACTION_ENABLE_MIC = "enable-mic";
     public static final String ACTION_PHRASE = "phrase";
     public static final String ACTION_RELOAD = "reload";
     public static final String ACTION_DUMP = "dump";
@@ -59,6 +62,7 @@ public final class AssistantService extends Service {
     private volatile int automaticStartId;
     private int micStartFailures;
     private boolean promptOnStop;
+    private boolean releaseBootProcess;
     private Thread worker;
     private static volatile boolean sessionLive;
     private volatile boolean running;
@@ -129,7 +133,7 @@ public final class AssistantService extends Service {
         mic = new MicCapture();
         AssistantState.noteCreated();
         try {
-            startForeground(7, notification(getString(R.string.notification_idle)));
+            enterForeground(getString(R.string.notification_idle));
             AssistantState.noteForeground();
         } catch (RuntimeException error) {
             Log.w(TAG, "microphone foreground start blocked", error);
@@ -157,7 +161,11 @@ public final class AssistantService extends Service {
             return START_NOT_STICKY;
         }
         automaticStartId = ACTION_BOOT.equals(action) || intent == null ? startId : 0;
-        if (ACTION_WIDGET_LISTEN.equals(action)) {
+        if (ACTION_ENABLE_MIC.equals(action)) {
+            BootReceiver.clearPrompt(this);
+            micStartFailures = 0;
+            automaticStartId = 0;
+        } else if (ACTION_WIDGET_LISTEN.equals(action)) {
             BootReceiver.clearPrompt(this);
             toggle.press(true);
         } else if (ACTION_LISTEN.equals(action) || Actions.LISTEN.equals(action)) {
@@ -204,6 +212,9 @@ public final class AssistantService extends Service {
             BootReceiver.prompt(this);
         }
         super.onDestroy();
+        if (releaseBootProcess) {
+            android.os.Process.killProcess(android.os.Process.myPid());
+        }
     }
 
     @Override
@@ -369,6 +380,10 @@ public final class AssistantService extends Service {
             read = nextLiveWav(buffer);
             VoiceChain.noteMic(true, read, 3, mic == null ? 0 : mic.rms(), mic == null ? 0 : mic.peak(), "",
                     com.geely.voiceassistant.voice.PcmStats.of(buffer, read));
+            // Play the debug WAV at microphone speed so wake and command timing can be measured.
+            if (read > 0) {
+                sleep(Math.max(1, read * 1000 / 16000));
+            }
         } else {
             if (mic == null) {
                 endSessionIfActive();
@@ -395,6 +410,8 @@ public final class AssistantService extends Service {
                     main.post(() -> {
                         if (running && automaticStartId == bootId && stopSelfResult(bootId)) {
                             promptOnStop = true;
+                            // The boot process keeps the microphone denial. The next tap must start a new process.
+                            releaseBootProcess = true;
                             running = false;
                         }
                     });
@@ -463,7 +480,13 @@ public final class AssistantService extends Service {
                     WakeTurn turn = WakeTurn.of(heard, settings.wakePhrase());
                     wakeMatch = turn.matched;
                     VoiceChain.noteWake(wakeMatch);
-                    if (endpoint) {
+                    // A finished wake phrase starts the session now. A command in the same
+                    // utterance still waits for the endpoint so the suffix is complete.
+                    if (wakeMatch && turn.suffix.isEmpty()) {
+                        wakeInput.finish(true);
+                        lastWakeHeard = "";
+                        beginSession("wake");
+                    } else if (endpoint) {
                         wakeInput.finish(wakeMatch);
                         lastWakeHeard = "";
                         if (wakeMatch) {
@@ -663,6 +686,15 @@ public final class AssistantService extends Service {
         return mic.open(settings.noiseSuppress(), settings.echoCancel());
     }
 
+    private void enterForeground(String text) {
+        Notification posted = notification(text);
+        if (Build.VERSION.SDK_INT >= 29) {
+            startForeground(7, posted, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
+        } else {
+            startForeground(7, posted);
+        }
+    }
+
     private void beginSession(String source) {
         if (!running || !toggle.begin("button".equals(source))) {
             return;
@@ -678,7 +710,7 @@ public final class AssistantService extends Service {
             sessionAudio.begin(settings);
             AssistantState.noteListening(true);
             publishStatus();
-            startForeground(7, notification(getString(R.string.notification_listen)));
+            enterForeground(getString(R.string.notification_listen));
             main.post(this::showIslandIfNeeded);
             if (engine != null) {
                 engine.resetUtterance();
@@ -719,7 +751,13 @@ public final class AssistantService extends Service {
         boolean keepSession = false;
         if (timeout) {
             reply = "Не расслышал";
-            Earcons.play(settings.earconsEnabled(), ToneGenerator.TONE_PROP_NACK);
+        } else if (StopListen.matches(text)) {
+            if (SpeechLog.includeText(BuildConfig.DEBUG)) {
+                Log.i(TAG, "heard: " + text);
+            }
+            Log.i(TAG, "listen stop");
+            settings.setLastResult("");
+            return false;
         } else {
             if (SpeechLog.includeText(BuildConfig.DEBUG)) {
                 Log.i(TAG, "heard: " + text);
@@ -735,9 +773,9 @@ public final class AssistantService extends Service {
                 if (engine != null) {
                     engine.resetUtterance();
                 }
-                Earcons.play(settings.earconsEnabled(), ToneGenerator.TONE_PROP_NACK);
             } else {
-                Earcons.play(settings.earconsEnabled(), ToneGenerator.TONE_PROP_ACK);
+                // Popup shows the action being performed, not the raw transcript.
+                showCommandStartingPopup(reply);
             }
         }
         settings.setLastResult(reply);
@@ -759,9 +797,13 @@ public final class AssistantService extends Service {
             sessionLive = false;
             debugSession = false;
             AssistantState.noteListening(false);
-            sendBroadcast(new Intent(Actions.SESSION_STOP).setPackage(getPackageName()));
+            lastPublished = "";
+            main.post(() -> {
+                VoiceWidgetProvider.refresh(AssistantService.this);
+                sendBroadcast(new Intent(Actions.SESSION_STOP).setPackage(getPackageName()));
+            });
             if (running) {
-                startForeground(7, notification(getString(R.string.notification_idle)));
+                enterForeground(getString(R.string.notification_idle));
             }
             if (engine != null) {
                 engine.resetUtterance();
@@ -802,18 +844,39 @@ public final class AssistantService extends Service {
         }
     }
 
+    private void showCommandStartingPopup(String command) {
+        String text = command == null ? "" : command.trim();
+        if (text.isEmpty()) {
+            return;
+        }
+        CommandPopup.showStarting(this, text);
+        if (SpeechLog.includeText(BuildConfig.DEBUG)) {
+            Log.i(TAG, "command starting popup: " + text);
+        } else {
+            Log.i(TAG, "command starting popup posted");
+        }
+    }
+
     private void showReplyNotification(String reply) {
         NotificationManager manager = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         if (manager == null) {
             return;
         }
-        if (manager.getNotificationChannel("voice-reply") == null) {
-            manager.createNotificationChannel(new NotificationChannel(
-                    "voice-reply", getString(R.string.notification_reply_channel), NotificationManager.IMPORTANCE_DEFAULT));
+        // The previous reply channel plays the system notification sound when listening ends.
+        if (manager.getNotificationChannel("voice-reply") != null) {
+            manager.deleteNotificationChannel("voice-reply");
+        }
+        if (manager.getNotificationChannel("voice-reply-quiet") == null) {
+            NotificationChannel channel = new NotificationChannel(
+                    "voice-reply-quiet", getString(R.string.notification_reply_channel),
+                    NotificationManager.IMPORTANCE_DEFAULT);
+            channel.setSound(null, null);
+            channel.enableVibration(false);
+            manager.createNotificationChannel(channel);
         }
         PendingIntent open = PendingIntent.getActivity(
                 this, 1, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
-        Notification posted = new Notification.Builder(this, "voice-reply")
+        Notification posted = new Notification.Builder(this, "voice-reply-quiet")
                 .setContentTitle(getString(R.string.app_name))
                 .setContentText(reply)
                 .setStyle(new Notification.BigTextStyle().bigText(reply))
@@ -831,13 +894,19 @@ public final class AssistantService extends Service {
 
     private Notification notification(String text) {
         NotificationManager manager = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
-        if (manager.getNotificationChannel("voice") == null) {
-            manager.createNotificationChannel(new NotificationChannel(
-                    "voice", getString(R.string.notification_channel), NotificationManager.IMPORTANCE_LOW));
+        if (manager.getNotificationChannel("voice") != null) {
+            manager.deleteNotificationChannel("voice");
+        }
+        if (manager.getNotificationChannel("voice-quiet") == null) {
+            NotificationChannel channel = new NotificationChannel(
+                    "voice-quiet", getString(R.string.notification_channel), NotificationManager.IMPORTANCE_LOW);
+            channel.setSound(null, null);
+            channel.enableVibration(false);
+            manager.createNotificationChannel(channel);
         }
         PendingIntent open = PendingIntent.getActivity(
                 this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
-        return new Notification.Builder(this, "voice")
+        return new Notification.Builder(this, "voice-quiet")
                 .setContentTitle(getString(R.string.app_name))
                 .setContentText(text)
                 .setSmallIcon(R.drawable.ic_notification)

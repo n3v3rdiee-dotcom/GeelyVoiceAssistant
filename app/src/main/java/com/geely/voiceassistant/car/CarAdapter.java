@@ -86,14 +86,21 @@ public final class CarAdapter {
             if (action.kind == CarCatalog.Kind.STATUS) {
                 return readStatus();
             }
-            boolean written;
-            if (action.floatValue) {
-                written = writeFloat(action.property, action.area, action.floatTarget);
-            } else {
-                written = writeInt(action.property, action.area, action.intTarget);
+            if (action.kind == CarCatalog.Kind.OUTSIDE) {
+                return readOutside();
             }
-            if (!written) {
+            if (action.kind == CarCatalog.Kind.WINDOWS) {
+                return readWindows();
+            }
+            if (!writeOne(action)) {
                 return new Outcome(false, UNAVAILABLE);
+            }
+            if (action.then != null) {
+                for (CarCatalog.Action step : action.then) {
+                    if (!writeOne(step)) {
+                        return new Outcome(false, UNAVAILABLE);
+                    }
+                }
             }
             return new Outcome(true, action.success);
         } catch (RuntimeException error) {
@@ -157,6 +164,51 @@ public final class CarAdapter {
             Log.i(TAG, "ECarX API absent");
             available = false;
             probeRetry.fail(now);
+        }
+    }
+
+    private Outcome readOutside() {
+        Float ambient = readSensor(CarIds.SENSOR_AMBIENT);
+        if (ambient == null) {
+            return new Outcome(false, UNAVAILABLE);
+        }
+        return new Outcome(true, "За бортом " + Math.round(ambient) + "°");
+    }
+
+    private Outcome readWindows() {
+        int[] zones = {
+                CarIds.ZONE_DRIVER, CarIds.ZONE_PASSENGER, CarIds.ZONE_REAR_LEFT, CarIds.ZONE_REAR_RIGHT
+        };
+        String[] names = {"водителя", "пассажира", "заднее левое", "заднее правое"};
+        StringBuilder text = new StringBuilder();
+        for (int i = 0; i < zones.length; i++) {
+            Integer value = readInt(CarIds.WINDOW_POS, zones[i]);
+            if (value == null) {
+                return new Outcome(false, UNAVAILABLE);
+            }
+            if (text.length() > 0) {
+                text.append(". ");
+            }
+            text.append("Окно ").append(names[i]).append(" открыто на ").append(value).append("%");
+        }
+        return new Outcome(true, text.toString());
+    }
+
+    private boolean writeOne(CarCatalog.Action action) {
+        if (action.floatValue) {
+            return writeFloat(action.property, action.area, action.floatTarget);
+        }
+        return writeInt(action.property, action.area, action.intTarget);
+    }
+
+    private Integer readInt(int property, int area) {
+        try {
+            Object value = area == 0
+                    ? getInt.invoke(functions, property)
+                    : getZonedInt.invoke(functions, property, area);
+            return value instanceof Number ? ((Number) value).intValue() : null;
+        } catch (Throwable error) {
+            return null;
         }
     }
 

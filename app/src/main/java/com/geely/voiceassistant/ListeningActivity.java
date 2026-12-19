@@ -26,11 +26,24 @@ public final class ListeningActivity extends Activity {
         @Override
         public void onReceive(Context context, Intent intent) {
             if (!AssistantService.sessionLive()) {
-                finish();
+                closeIsland();
             }
         }
     };
     private boolean receiverRegistered;
+    private final Runnable watchSession = new Runnable() {
+        @Override
+        public void run() {
+            if (isFinishing()) {
+                return;
+            }
+            if (!AssistantService.sessionLive()) {
+                closeIsland();
+                return;
+            }
+            getWindow().getDecorView().postDelayed(this, 40);
+        }
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -51,13 +64,14 @@ public final class ListeningActivity extends Activity {
         }
         if (VoiceWidgetProvider.isOnHome(this)
                 || (!requestsListen(intent) && !AssistantService.sessionLive())) {
-            finish();
+            closeIsland();
             return;
         }
         prepareWindow();
         setContentView(island());
         registerStop();
         closeIfIdle();
+        getWindow().getDecorView().post(watchSession);
     }
 
     @Override
@@ -68,6 +82,7 @@ public final class ListeningActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        getWindow().getDecorView().removeCallbacks(watchSession);
         if (receiverRegistered) {
             unregisterReceiver(stopReceiver);
             receiverRegistered = false;
@@ -99,6 +114,7 @@ public final class ListeningActivity extends Activity {
         window.setGravity(Gravity.CENTER);
         window.setStatusBarColor(Color.TRANSPARENT);
         window.setNavigationBarColor(Color.TRANSPARENT);
+        window.setWindowAnimations(0);
         View decor = window.getDecorView();
         decor.setBackgroundColor(Color.TRANSPARENT);
         decor.setPadding(0, 0, 0, 0);
@@ -158,11 +174,19 @@ public final class ListeningActivity extends Activity {
         receiverRegistered = true;
     }
 
+    private void closeIsland() {
+        if (isFinishing()) {
+            return;
+        }
+        finish();
+        overridePendingTransition(0, 0);
+    }
+
     private void closeIfIdle() {
-        getWindow().getDecorView().postDelayed(() -> {
+        getWindow().getDecorView().post(() -> {
             if (!isFinishing() && !AssistantService.sessionLive()) {
-                finish();
+                closeIsland();
             }
-        }, 250);
+        });
     }
 }

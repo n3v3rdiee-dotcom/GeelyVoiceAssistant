@@ -56,7 +56,10 @@ final class SherpaEngine implements SpeechEngine {
             // Do not cut the first word when a new phrase starts near a silence boundary.
             // Rule 3 still bounds an empty stream to 20 s.
             endpoints.getRule1().setMustContainNonSilence(true);
-            endpoints.getRule2().setMinTrailingSilence(0.85f);
+            // Shorter values split «включи кондиционер». 0.65 s keeps that phrase
+            // together and still closes sooner than the previous 0.85 s.
+            endpoints.getRule1().setMinTrailingSilence(0.70f);
+            endpoints.getRule2().setMinTrailingSilence(0.65f);
             config.setEndpointConfig(endpoints);
             config.setEnableEndpoint(true);
             config.setDecodingMethod("greedy_search");

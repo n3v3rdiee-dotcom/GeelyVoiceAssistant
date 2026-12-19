@@ -8,6 +8,7 @@ import com.geely.voiceassistant.SpeechLog;
 import com.geely.voiceassistant.car.CarAdapter;
 import com.geely.voiceassistant.store.SettingsStore;
 import com.geely.voiceassistant.store.UserLibrary;
+import com.geely.voiceassistant.voice.PhraseCorrect;
 import com.geely.voiceassistant.voice.PhraseSplit;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -76,6 +77,7 @@ public final class CommandRouter {
     }
 
     public CommandResult route(String phrase, boolean nested) {
+        phrase = PhraseCorrect.fix(phrase, vocabulary());
         if (!nested) {
             CommandResult script = dispatch(scripts, phrase);
             if (script.handled) {
@@ -104,6 +106,23 @@ public final class CommandRouter {
     }
 
     public ChainOutcome execute(String utterance) {
+        String whole = PhraseCorrect.fix(utterance, vocabulary());
+        List<String> split = PhraseSplit.split(whole);
+        if (split.size() > 1 && com.geely.voiceassistant.car.CarCatalog.match(whole, settings) != null) {
+            boolean everyPart = true;
+            for (String part : split) {
+                if (com.geely.voiceassistant.car.CarCatalog.match(part, settings) == null) {
+                    everyPart = false;
+                    break;
+                }
+            }
+            if (!everyPart) {
+                CommandResult single = route(whole, false);
+                String piece = settings.shortReplies() ? single.shortSpeech : single.speech;
+                boolean recognized = single.handled && !"Команда не распознана".equals(single.speech);
+                return new ChainOutcome(piece, recognized);
+            }
+        }
         List<String> commands = PhraseSplit.split(utterance);
         if (commands.isEmpty()) {
             return new ChainOutcome("Ничего не услышал", false);
@@ -151,6 +170,14 @@ public final class CommandRouter {
             this.reply = reply == null ? "" : reply;
             this.recognized = recognized;
         }
+    }
+
+    private List<String> vocabulary() {
+        List<String> phrases = new ArrayList<String>();
+        for (CommandModule module : modules.values()) {
+            phrases.addAll(module.vocabulary());
+        }
+        return phrases;
     }
 
     boolean cancelled() {

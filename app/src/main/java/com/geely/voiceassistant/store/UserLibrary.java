@@ -223,41 +223,7 @@ public final class UserLibrary {
     }
 
     public boolean importAll(SettingsStore settings, JSONObject root) {
-        if (!BackupCodec.valid(root)) {
-            return false;
-        }
-        if (root.has("settings")) {
-            JSONObject prefs = BackupCodec.allowedSettings(root.optJSONObject("settings"));
-            android.content.SharedPreferences.Editor editor = settings.raw().edit().clear();
-            java.util.Iterator<String> keys = prefs.keys();
-            while (keys.hasNext()) {
-                String key = keys.next();
-                Object value = prefs.opt(key);
-                if (value instanceof Boolean) {
-                    editor.putBoolean(key, (Boolean) value);
-                } else if (value instanceof Integer) {
-                    editor.putInt(key, (Integer) value);
-                } else if (value instanceof JSONArray) {
-                    java.util.LinkedHashSet<String> set = new java.util.LinkedHashSet<String>();
-                    JSONArray array = (JSONArray) value;
-                    for (int i = 0; i < array.length(); i++) {
-                        set.add(array.optString(i));
-                    }
-                    editor.putStringSet(key, set);
-                } else if (value != null) {
-                    editor.putString(key, String.valueOf(value));
-                }
-            }
-            if (!editor.commit()) {
-                throw new IllegalStateException("Settings write failed");
-            }
-        }
-        for (String key : new String[] {"scripts", "shortcuts", "bookmarks", "synonyms", "addresses"}) {
-            if (root.has(key) && !AtomicFiles.write(new File(dir, key + ".json"), root.opt(key).toString())) {
-                throw new IllegalStateException("Backup write failed for " + key);
-            }
-        }
-        return true;
+        return BackupImport.apply(dir, BackupImport.sharedPreferences(settings.raw()), root);
     }
 
     private JSONArray readArray(String name) {

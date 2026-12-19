@@ -27,11 +27,15 @@ public final class CarModule implements CommandModule {
         if (action == null) {
             return CommandResult.miss();
         }
-        if (CarCatalog.hiddenOnModel(action.family, settings.carModel())) {
-            return CommandResult.fail("Эта функция недоступна на выбранной модели");
+        if (blocked(action)) {
+            return blockedResult(action);
         }
-        if (settings.functionDisabled(action.family)) {
-            return CommandResult.fail("Эта функция автомобиля отключена");
+        if (action.then != null) {
+            for (CarCatalog.Action step : action.then) {
+                if (blocked(step)) {
+                    return blockedResult(step);
+                }
+            }
         }
         CarAdapter.Outcome outcome = car.apply(action);
         if (!outcome.ok) {
@@ -48,6 +52,19 @@ public final class CarModule implements CommandModule {
                 phrases.add(phrase);
             }
         }
+        phrases.addAll(CarCatalog.spokenPhrases());
         return phrases;
+    }
+
+    private boolean blocked(CarCatalog.Action action) {
+        return CarCatalog.hiddenOnModel(action.family, settings.carModel())
+                || settings.functionDisabled(action.family);
+    }
+
+    private CommandResult blockedResult(CarCatalog.Action action) {
+        if (CarCatalog.hiddenOnModel(action.family, settings.carModel())) {
+            return CommandResult.fail("Эта функция недоступна на выбранной модели");
+        }
+        return CommandResult.fail("Эта функция автомобиля отключена");
     }
 }

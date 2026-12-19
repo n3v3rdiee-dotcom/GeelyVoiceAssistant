@@ -20,7 +20,10 @@ import com.geely.voiceassistant.store.SettingsStore;
 public class VoiceWidgetProvider extends AppWidgetProvider {
     static final String PREFS = "gva_widget";
     static final String KEY_FONT_SP = "font_sp";
-    static final int TITLE_SP = 29;
+    static final String KEY_TITLE_SP = "title_sp";
+    static final int DEFAULT_TITLE_SP = 29;
+    static final int MIN_TITLE_SP = 16;
+    static final int MAX_TITLE_SP = 36;
     static final int DEFAULT_FONT_SP = 22;
     static final int MIN_FONT_SP = 16;
     static final int MAX_FONT_SP = 28;
@@ -94,12 +97,19 @@ public class VoiceWidgetProvider extends AppWidgetProvider {
     }
 
     static int fontSp(Context context) {
-        int size = prefs(context).getInt(KEY_FONT_SP, DEFAULT_FONT_SP);
-        if (size < MIN_FONT_SP) {
-            return MIN_FONT_SP;
+        return clamp(prefs(context).getInt(KEY_FONT_SP, DEFAULT_FONT_SP), MIN_FONT_SP, MAX_FONT_SP);
+    }
+
+    static int titleSp(Context context) {
+        return clamp(prefs(context).getInt(KEY_TITLE_SP, DEFAULT_TITLE_SP), MIN_TITLE_SP, MAX_TITLE_SP);
+    }
+
+    static int clamp(int size, int min, int max) {
+        if (size < min) {
+            return min;
         }
-        if (size > MAX_FONT_SP) {
-            return MAX_FONT_SP;
+        if (size > max) {
+            return max;
         }
         return size;
     }
@@ -117,7 +127,7 @@ public class VoiceWidgetProvider extends AppWidgetProvider {
         views.setTextColor(R.id.voiceWidgetTitle, theme.textSecondary);
         views.setTextColor(R.id.voiceWidgetStatus, theme.textPrimary);
         int statusSp = fontSp(context);
-        views.setTextViewTextSize(R.id.voiceWidgetTitle, TypedValue.COMPLEX_UNIT_SP, TITLE_SP);
+        views.setTextViewTextSize(R.id.voiceWidgetTitle, TypedValue.COMPLEX_UNIT_SP, titleSp(context));
         views.setTextViewTextSize(R.id.voiceWidgetStatus, TypedValue.COMPLEX_UNIT_SP, statusSp);
         views.setTextViewText(R.id.voiceWidgetStatus, statusText(context));
         boolean listening = AssistantState.snapshot().listening;
