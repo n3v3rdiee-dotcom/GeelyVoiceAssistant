@@ -5,6 +5,8 @@ import android.app.Activity;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.widget.LinearLayout;
 import android.widget.Switch;
 import android.widget.TextView;
@@ -19,6 +21,8 @@ import java.util.List;
 
 /** Home screen. It draws status and modules. It does not recognize speech or call the car. */
 public final class MainActivity extends Activity {
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final Runnable refreshStatus = this::refreshStatus;
     private SettingsStore settings;
     private TextView status;
     private TextView result;
@@ -54,12 +58,26 @@ public final class MainActivity extends Activity {
         super.onResume();
         refresh();
         startServiceSafe();
+        main.removeCallbacks(refreshStatus);
+        main.postDelayed(refreshStatus, 400);
+    }
+
+    @Override
+    protected void onPause() {
+        main.removeCallbacks(refreshStatus);
+        super.onPause();
+    }
+
+    private void refreshStatus() {
+        if (status == null) {
+            return;
+        }
+        status.setText(VoiceRuntime.snapshot().screenLine(settings.wakeEnabled(), settings.wakePhrase()));
+        main.postDelayed(refreshStatus, 400);
     }
 
     private void refresh() {
-        status.setText(settings.wakeEnabled()
-                ? "Ожидание фразы «" + settings.wakePhrase() + "»"
-                : "Активация выключена");
+        status.setText(VoiceRuntime.snapshot().screenLine(settings.wakeEnabled(), settings.wakePhrase()));
         String last = settings.lastResult();
         result.setText(last == null || last.isEmpty() ? "Последнего ответа ещё нет" : last);
         modules.removeAllViews();

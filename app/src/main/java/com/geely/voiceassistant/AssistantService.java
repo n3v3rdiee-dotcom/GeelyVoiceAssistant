@@ -59,15 +59,23 @@ public final class AssistantService extends Service {
     private String sessionHeard = "";
     private String lastWakeHeard = "";
 
-    /** Starts the microphone service only when the mic permission is already granted. */
-    public static void startIfAllowed(Context context) {
+    /**
+     * Asks Android to start the microphone service.
+     * A true result means the request was accepted, not that the microphone is recording.
+     */
+    public static boolean startIfAllowed(Context context) {
         if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            return;
+            VoiceRuntime.notePermissionMissing();
+            return false;
         }
         try {
             context.startForegroundService(new Intent(context, AssistantService.class));
+            VoiceRuntime.noteStartAccepted();
+            return true;
         } catch (RuntimeException error) {
             Log.w(TAG, "voice service start blocked", error);
+            VoiceRuntime.noteStartBlocked("Запуск службы отклонён");
+            return false;
         }
     }
 
@@ -82,10 +90,13 @@ public final class AssistantService extends Service {
         speaker = new Speaker();
         speaker.start(this);
         mic = new MicCapture();
+        VoiceRuntime.noteCreated();
         try {
             startForeground(7, notification(getString(R.string.notification_idle)));
+            VoiceRuntime.noteForeground();
         } catch (RuntimeException error) {
             Log.w(TAG, "microphone foreground start blocked", error);
+            VoiceRuntime.noteForegroundBlocked("Передний план службы отклонён");
             stopSelf();
             return;
         }
@@ -122,6 +133,7 @@ public final class AssistantService extends Service {
             engine.stop();
         }
         speaker.stop();
+        VoiceRuntime.noteStopped();
         VoiceWidgetProvider.setAssistantActive(this, false);
         super.onDestroy();
     }
@@ -144,10 +156,12 @@ public final class AssistantService extends Service {
         engine = EngineFactory.create(this, settings);
         if (!engine.start()) {
             Log.w(TAG, engine.status());
+            VoiceRuntime.noteEngine(false, engine.status());
         } else {
             List<String> phrases = router.vocabulary(settings.wakePhrase());
             engine.setVocabulary(phrases);
             engine.resetUtterance();
+            VoiceRuntime.noteEngine(true, engine.status());
             Log.i(TAG, engine.status() + ", vocabulary=" + phrases.size());
         }
     }
@@ -155,11 +169,13 @@ public final class AssistantService extends Service {
     private void loop() {
         reloadEngine();
         short[] buffer = new short[1600];
+        long nextDiagnostic = 0;
         while (running) {
             if (mic == null) {
                 break;
             }
             if (!ensureMic()) {
+                VoiceRuntime.noteRecording(false);
                 sleep(400);
                 continue;
             }
@@ -167,38 +183,48 @@ public final class AssistantService extends Service {
                 mic.reopenOnce(settings.noiseSuppress(), settings.echoCancel());
             }
             int read = mic.read(buffer);
-            if (read <= 0) {
+            VoiceRuntime.noteRecording(mic.recording());
+            if (read == android.media.AudioRecord.ERROR_DEAD_OBJECT || read < 0) {
+                sleep(400);
                 continue;
             }
-            if (engine == null || !engine.ready()) {
+            if (read == 0) {
+                sleep(20);
                 continue;
             }
-            if (session) {
-                if (!debugSession) {
-                    followSession(buffer, read);
+            String heard = "";
+            boolean wakeMatch = false;
+            if (engine != null && engine.ready()) {
+                if (session) {
+                    if (!debugSession) {
+                        followSession(buffer, read);
+                    }
+                } else if (settings.wakeEnabled() && !pausedWake()) {
+                    engine.accept(buffer, read);
+                    heard = engine.partial();
+                    if (engine.endpoint()) {
+                        String finished = engine.finishUtterance();
+                        if (finished != null && !finished.trim().isEmpty()) {
+                            heard = finished;
+                        }
+                    }
+                    if (heard != null && !heard.trim().isEmpty() && !heard.equals(lastWakeHeard)) {
+                        lastWakeHeard = heard;
+                        Log.i(TAG, "wake heard: " + heard);
+                    }
+                    wakeMatch = PhraseSplit.containsPhrase(heard, settings.wakePhrase());
+                    if (wakeMatch) {
+                        engine.resetUtterance();
+                        beginSession("wake");
+                    } else if (engine.endpoint()) {
+                        engine.resetUtterance();
+                    }
                 }
-                continue;
             }
-            if (!settings.wakeEnabled() || pausedWake()) {
-                continue;
-            }
-            engine.accept(buffer, read);
-            String heard = engine.partial();
-            if (engine.endpoint()) {
-                String finished = engine.finishUtterance();
-                if (finished != null && !finished.trim().isEmpty()) {
-                    heard = finished;
-                }
-            }
-            if (heard != null && !heard.trim().isEmpty() && !heard.equals(lastWakeHeard)) {
-                lastWakeHeard = heard;
-                Log.i(TAG, "wake heard: " + heard);
-            }
-            if (PhraseSplit.containsPhrase(heard, settings.wakePhrase())) {
-                engine.resetUtterance();
-                beginSession("wake");
-            } else if (engine.endpoint()) {
-                engine.resetUtterance();
+            long now = System.currentTimeMillis();
+            if (now >= nextDiagnostic) {
+                nextDiagnostic = now + 1000;
+                Log.i(TAG, mic.diagnostic(heard, wakeMatch));
             }
         }
     }

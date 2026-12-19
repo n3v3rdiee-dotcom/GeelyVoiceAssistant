@@ -8,7 +8,6 @@ import java.io.InputStream;
 import java.util.List;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
-import org.json.JSONObject;
 import org.vosk.Model;
 import org.vosk.Recognizer;
 
@@ -17,7 +16,7 @@ final class VoskEngine implements SpeechEngine {
     private final Context context;
     private Model model;
     private Recognizer recognizer;
-    private String lastPartial = "";
+    private final VoskPhrase phrase = new VoskPhrase();
     private String lastError = "Движок Vosk ещё не запущен";
     private List<String> vocabulary;
 
@@ -57,6 +56,7 @@ final class VoskEngine implements SpeechEngine {
                 recognizer.close();
             }
             recognizer = newRecognizer();
+            phrase.reset(null);
         } catch (Exception error) {
             lastError = "Словарь Vosk не обновился: " + error.getMessage();
         }
@@ -72,16 +72,12 @@ final class VoskEngine implements SpeechEngine {
             bytes[i * 2] = (byte) (pcm[i] & 0xff);
             bytes[i * 2 + 1] = (byte) ((pcm[i] >> 8) & 0xff);
         }
-        if (recognizer.acceptWaveForm(bytes, bytes.length)) {
-            lastPartial = jsonText(recognizer.getResult(), "text");
-        } else {
-            lastPartial = jsonText(recognizer.getPartialResult(), "partial");
-        }
+        phrase.accept(source(), bytes, bytes.length);
     }
 
     @Override
     public String partial() {
-        return lastPartial;
+        return phrase.partial();
     }
 
     @Override
@@ -89,27 +85,22 @@ final class VoskEngine implements SpeechEngine {
         if (recognizer == null) {
             return "";
         }
-        String result = jsonText(recognizer.getFinalResult(), "text");
-        resetUtterance();
-        return result;
+        return phrase.finish(source());
     }
 
     @Override
     public boolean endpoint() {
-        return lastPartial != null && !lastPartial.isEmpty() && recognizer != null
-                && jsonText(safeResult(), "text").length() > 0;
+        return phrase.endpoint();
     }
 
     @Override
     public void resetUtterance() {
-        lastPartial = "";
-        if (recognizer != null) {
-            recognizer.reset();
-        }
+        phrase.reset(recognizer == null ? null : source());
     }
 
     @Override
     public void stop() {
+        phrase.reset(null);
         if (recognizer != null) {
             recognizer.close();
             recognizer = null;
@@ -130,6 +121,35 @@ final class VoskEngine implements SpeechEngine {
         return lastError;
     }
 
+    private VoskPhrase.Source source() {
+        return new VoskPhrase.Source() {
+            @Override
+            public boolean acceptWaveForm(byte[] pcm, int length) {
+                return recognizer.acceptWaveForm(pcm, length);
+            }
+
+            @Override
+            public String resultJson() {
+                return recognizer.getResult();
+            }
+
+            @Override
+            public String partialJson() {
+                return recognizer.getPartialResult();
+            }
+
+            @Override
+            public String finalJson() {
+                return recognizer.getFinalResult();
+            }
+
+            @Override
+            public void reset() {
+                recognizer.reset();
+            }
+        };
+    }
+
     private Recognizer newRecognizer() throws Exception {
         if (vocabulary != null && !vocabulary.isEmpty()) {
             StringBuilder grammar = new StringBuilder("[");
@@ -143,14 +163,6 @@ final class VoskEngine implements SpeechEngine {
             return new Recognizer(model, 16000.0f, grammar.toString());
         }
         return new Recognizer(model, 16000.0f);
-    }
-
-    private String safeResult() {
-        try {
-            return recognizer.getResult();
-        } catch (Exception error) {
-            return "";
-        }
     }
 
     private File unpack() throws Exception {
@@ -207,16 +219,5 @@ final class VoskEngine implements SpeechEngine {
             }
         }
         file.delete();
-    }
-
-    private static String jsonText(String json, String key) {
-        if (json == null || json.isEmpty()) {
-            return "";
-        }
-        try {
-            return new JSONObject(json).optString(key, "").trim();
-        } catch (Exception error) {
-            return "";
-        }
     }
 }

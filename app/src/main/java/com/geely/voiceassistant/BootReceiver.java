@@ -17,6 +17,7 @@ public final class BootReceiver extends BroadcastReceiver {
                 && !Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)) {
             return;
         }
+        // The request is not proof that the head unit allowed a microphone service after boot.
         AssistantService.startIfAllowed(context);
     }
 }
