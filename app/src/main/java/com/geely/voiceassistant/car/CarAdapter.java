@@ -1,6 +1,7 @@
 package com.geely.voiceassistant.car;
 
 import android.content.Context;
+import android.os.SystemClock;
 import android.util.Log;
 import java.lang.reflect.Method;
 
@@ -34,6 +35,7 @@ public final class CarAdapter {
     private Method getSensor;
     private boolean probed;
     private boolean available;
+    private final ProbeRetry probeRetry = new ProbeRetry();
 
     public CarAdapter(Context context) {
         this.context = context.getApplicationContext();
@@ -97,6 +99,7 @@ public final class CarAdapter {
         } catch (RuntimeException error) {
             Log.w(TAG, "car command failed", error);
             available = false;
+            probeRetry.fail(SystemClock.elapsedRealtime());
             return new Outcome(false, UNAVAILABLE);
         }
     }
@@ -114,7 +117,11 @@ public final class CarAdapter {
     }
 
     private void probe() {
-        if (probed && available) {
+        if (available) {
+            return;
+        }
+        long now = SystemClock.elapsedRealtime();
+        if (probed && !probeRetry.allow(now)) {
             return;
         }
         probed = true;
@@ -128,6 +135,7 @@ public final class CarAdapter {
             Class<?> sensor = EcarxDebugClasses.load(context, "com.ecarx.xui.adaptapi.car.sensor.ISensor");
             Object car = carClass.getMethod("create", Context.class).invoke(null, context);
             if (car == null) {
+                probeRetry.fail(now);
                 return;
             }
             functions = carInterface.getMethod("getICarFunction").invoke(car);
@@ -140,9 +148,15 @@ public final class CarAdapter {
             setFloat = function.getMethod("setCustomizeFunctionValue", int.class, float.class);
             getSensor = sensor.getMethod("getSensorLatestValue", int.class);
             available = functions != null;
+            if (available) {
+                probeRetry.ok();
+            } else {
+                probeRetry.fail(now);
+            }
         } catch (Throwable error) {
             Log.i(TAG, "ECarX API absent");
             available = false;
+            probeRetry.fail(now);
         }
     }
 

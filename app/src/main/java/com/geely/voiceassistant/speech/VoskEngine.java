@@ -17,6 +17,7 @@ final class VoskEngine implements SpeechEngine {
     private Model model;
     private Recognizer recognizer;
     private final VoskPhrase phrase = new VoskPhrase();
+    private byte[] bytes = new byte[0];
     private String lastError = "Движок Vosk ещё не запущен";
     private List<String> vocabulary;
 
@@ -67,12 +68,15 @@ final class VoskEngine implements SpeechEngine {
         if (recognizer == null || pcm == null || count <= 0) {
             return;
         }
-        byte[] bytes = new byte[count * 2];
+        int length = count * 2;
+        if (bytes.length < length) {
+            bytes = new byte[length];
+        }
         for (int i = 0; i < count; i++) {
             bytes[i * 2] = (byte) (pcm[i] & 0xff);
             bytes[i * 2 + 1] = (byte) ((pcm[i] >> 8) & 0xff);
         }
-        phrase.accept(source(), bytes, bytes.length);
+        phrase.accept(source(), bytes, length);
     }
 
     @Override

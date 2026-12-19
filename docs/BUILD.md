@@ -6,7 +6,9 @@
 - Android SDK с `compileSdk` 35. Путь к SDK лежит в `local.properties`, этот файл в git не входит.
 - Оболочка Gradle уже в репозитории: `./gradlew`.
 
-Основной кандидат речи — sherpa-onnx 2.0.4 и модель `sherpa-onnx-streaming-zipformer-small-ru-vosk-int8-2025-08-16` в `app/src/main/assets/sherpa-ru/`. Для этой модели нужен тип `zipformer2`. Файлы `tokens.txt` и `bpe.model` должны остаться несжатыми в APK.
+Основной кандидат речи — sherpa-onnx 2.0.4 и модель `sherpa-onnx-streaming-zipformer-small-ru-vosk-int8-2025-08-16` в `app/src/main/assets/sherpa-ru/`. Для этой модели нужен тип `zipformer2`. Файлы `tokens.txt` и `bpe.model` должны остаться несжатыми в APK. Модель речи в этой поставке не менялась.
+
+KeywordSpotter в APK не входит. Класс есть в `sherpa-onnx-2.0.4.aar`, но официальный релиз `kws-models` и страница pretrained KeywordSpotter дают только китайские, английские и китайско-английские модели. Русской модели KeywordSpotter нет, фразу «привет джилли» на такой модели проверить нельзя. Текущая активация остаётся на распознавании sherpa-onnx или Vosk и совпадении фразы по границам слов.
 
 Запасной движок — Vosk Android 0.3.75 и официальный архив `vosk-model-small-ru-0.22.zip` в assets. Модель из APK Jarvis не использовать.
 

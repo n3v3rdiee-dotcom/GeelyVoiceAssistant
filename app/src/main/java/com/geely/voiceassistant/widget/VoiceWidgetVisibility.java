@@ -2,6 +2,7 @@ package com.geely.voiceassistant.widget;
 
 import android.accessibilityservice.AccessibilityService;
 import android.graphics.Rect;
+import android.os.SystemClock;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
 import java.util.List;
@@ -18,6 +19,9 @@ public final class VoiceWidgetVisibility {
     private static String underPackage;
     private static String underClass;
     private static boolean voiceOverlay;
+    private static final ScanDebounce refreshDebounce = new ScanDebounce();
+    private static final ScanDebounce widgetDebounce = new ScanDebounce();
+    private static Boolean cachedWidgetOnScreen;
 
     private VoiceWidgetVisibility() {
     }
@@ -60,6 +64,9 @@ public final class VoiceWidgetVisibility {
     public static void refreshUnderVoice() {
         AccessibilityService current = service;
         if (current == null) {
+            return;
+        }
+        if (!refreshDebounce.allow(SystemClock.elapsedRealtime())) {
             return;
         }
         List<AccessibilityWindowInfo> windows;
@@ -174,13 +181,18 @@ public final class VoiceWidgetVisibility {
         if (current == null) {
             return null;
         }
+        if (!widgetDebounce.allow(SystemClock.elapsedRealtime())) {
+            return cachedWidgetOnScreen;
+        }
         List<AccessibilityWindowInfo> windows;
         try {
             windows = current.getWindows();
         } catch (Exception ignored) {
+            cachedWidgetOnScreen = null;
             return null;
         }
         if (windows == null || windows.isEmpty()) {
+            cachedWidgetOnScreen = null;
             return null;
         }
         boolean scanned = false;
@@ -197,6 +209,7 @@ public final class VoiceWidgetVisibility {
                 }
                 scanned = true;
                 if (containsVisibleWidget(root)) {
+                    cachedWidgetOnScreen = Boolean.TRUE;
                     return Boolean.TRUE;
                 }
             } catch (Exception ignored) {
@@ -206,7 +219,8 @@ public final class VoiceWidgetVisibility {
                 }
             }
         }
-        return scanned ? Boolean.FALSE : null;
+        cachedWidgetOnScreen = scanned ? Boolean.FALSE : null;
+        return cachedWidgetOnScreen;
     }
 
     public static boolean launcherUnderVoice() {

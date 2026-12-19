@@ -15,6 +15,7 @@ final class SherpaEngine implements SpeechEngine {
     private final AssetManager assets;
     private OnlineRecognizer recognizer;
     private OnlineStream stream;
+    private float[] samples = new float[0];
     private String lastPartial = "";
     private String lastError = "Движок sherpa-onnx ещё не запущен";
 
@@ -77,7 +78,10 @@ final class SherpaEngine implements SpeechEngine {
         if (recognizer == null || stream == null || pcm == null || count <= 0) {
             return;
         }
-        float[] samples = new float[count];
+        // acceptWaveform uses the array length, so the reused buffer must match this read.
+        if (samples.length != count) {
+            samples = new float[count];
+        }
         for (int i = 0; i < count; i++) {
             samples[i] = pcm[i] / 32768f;
         }

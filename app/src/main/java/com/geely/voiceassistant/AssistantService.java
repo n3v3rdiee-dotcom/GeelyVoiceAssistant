@@ -25,6 +25,7 @@ import com.geely.voiceassistant.voice.CabinMicPolicy;
 import com.geely.voiceassistant.voice.Earcons;
 import com.geely.voiceassistant.voice.MicCapture;
 import com.geely.voiceassistant.voice.PhraseSplit;
+import com.geely.voiceassistant.voice.PollGate;
 import com.geely.voiceassistant.voice.SessionAudio;
 import com.geely.voiceassistant.voice.Speaker;
 import com.geely.voiceassistant.widget.VoiceWidgetProvider;
@@ -66,6 +67,13 @@ public final class AssistantService extends Service {
     private String sessionHeard = "";
     private String lastWakeHeard = "";
     private String lastPublished = "";
+    private String cachedWakeRaw = "";
+    private String cachedWakeNormalized = "";
+    private final PollGate cabinPoll = new PollGate(500);
+    private boolean cachedCall;
+    private boolean cachedSilenced;
+    private boolean cachedNamedRecorder;
+    private boolean cachedPassenger;
 
     /**
      * Asks Android to start the microphone service.
@@ -248,7 +256,8 @@ public final class AssistantService extends Service {
                     sleep(400);
                     continue;
                 }
-                if (mic.silenced(this)) {
+                refreshCabinPoll();
+                if (cachedSilenced) {
                     mic.reopenOnce(settings.noiseSuppress(), settings.echoCancel());
                 }
                 int read = mic.read(buffer);
@@ -282,7 +291,8 @@ public final class AssistantService extends Service {
                             lastWakeHeard = heard;
                             Log.i(TAG, "wake heard: " + heard);
                         }
-                        wakeMatch = PhraseSplit.containsPhrase(heard, settings.wakePhrase());
+                        wakeMatch = PhraseSplit.containsNormalizedPhrase(
+                                PhraseSplit.normalize(heard), normalizedWakePhrase());
                         if (wakeMatch) {
                             engine.resetUtterance();
                             beginSession("wake");
@@ -331,14 +341,34 @@ public final class AssistantService extends Service {
     }
 
     private boolean pausedWake() {
-        if (CabinMicPolicy.callActive(this)) {
+        refreshCabinPoll();
+        if (cachedCall) {
             return true;
         }
         // A second assistant may keep its own recorder open. Pause only when our capture is actually silenced.
-        if (mic != null && mic.silenced(this) && CabinMicPolicy.namedForeignRecorder(this)) {
+        if (cachedSilenced && cachedNamedRecorder) {
             return true;
         }
-        return settings.passengerPause() && car.passengerOccupied();
+        return cachedPassenger;
+    }
+
+    private void refreshCabinPoll() {
+        if (!cabinPoll.due(SystemClock.elapsedRealtime())) {
+            return;
+        }
+        cachedCall = CabinMicPolicy.callActive(this);
+        cachedSilenced = mic != null && mic.silenced(this);
+        cachedNamedRecorder = cachedSilenced && CabinMicPolicy.namedForeignRecorder(this);
+        cachedPassenger = settings.passengerPause() && car.passengerOccupied();
+    }
+
+    private String normalizedWakePhrase() {
+        String raw = settings.wakePhrase();
+        if (!raw.equals(cachedWakeRaw)) {
+            cachedWakeRaw = raw;
+            cachedWakeNormalized = PhraseSplit.normalize(raw);
+        }
+        return cachedWakeNormalized;
     }
 
     private boolean ensureMic() {

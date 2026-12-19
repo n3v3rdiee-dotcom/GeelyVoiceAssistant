@@ -40,8 +40,14 @@ public final class PhraseSplit {
     }
 
     public static boolean containsPhrase(String haystack, String needle) {
-        String left = normalize(haystack);
-        String right = normalize(needle);
-        return !right.isEmpty() && (left.equals(right) || left.contains(right));
+        return containsNormalizedPhrase(normalize(haystack), normalize(needle));
+    }
+
+    /** Matches a normalized phrase only on word boundaries. */
+    public static boolean containsNormalizedPhrase(String haystack, String needle) {
+        if (haystack == null || needle == null || needle.isEmpty() || haystack.isEmpty()) {
+            return false;
+        }
+        return (" " + haystack + " ").contains(" " + needle + " ");
     }
 }

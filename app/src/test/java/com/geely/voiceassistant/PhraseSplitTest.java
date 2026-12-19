@@ -23,4 +23,11 @@ public class PhraseSplitTest {
         Assert.assertTrue(PhraseSplit.containsPhrase("привет джилли", "привет джилли"));
         Assert.assertTrue(PhraseSplit.containsPhrase("ну привет джилли слушай", "привет джилли"));
     }
+
+    @Test
+    public void wakePhraseNeedsWordBoundaries() {
+        Assert.assertFalse(PhraseSplit.containsPhrase("джиллинг", "джилли"));
+        Assert.assertFalse(PhraseSplit.containsPhrase("ассистентом", "ассистент"));
+        Assert.assertTrue(PhraseSplit.containsNormalizedPhrase("ну привет джилли", "привет джилли"));
+    }
 }
