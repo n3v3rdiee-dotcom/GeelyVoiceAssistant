@@ -198,20 +198,6 @@ public final class SettingsStore {
         return new ArrayList<String>(order);
     }
 
-    public void setModuleOrder(List<String> order) {
-        StringBuilder builder = new StringBuilder();
-        for (String id : order) {
-            if ("yandex".equals(id)) {
-                continue;
-            }
-            if (builder.length() > 0) {
-                builder.append(',');
-            }
-            builder.append(id);
-        }
-        prefs.edit().putString("module_order", builder.toString()).apply();
-    }
-
     public boolean functionDisabled(String functionId) {
         return disabledFunctions().contains(functionId);
     }
