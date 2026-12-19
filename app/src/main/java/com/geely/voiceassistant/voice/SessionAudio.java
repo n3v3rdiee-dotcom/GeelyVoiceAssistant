@@ -1,0 +1,130 @@
+package com.geely.voiceassistant.voice;
+
+import android.content.ComponentName;
+import android.content.Context;
+import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
+import android.media.AudioManager;
+import android.media.session.MediaController;
+import android.media.session.MediaSessionManager;
+import android.media.session.PlaybackState;
+import android.os.Build;
+import android.util.Log;
+import com.geely.voiceassistant.MediaListenerService;
+import com.geely.voiceassistant.store.SettingsStore;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Holds other audio quiet for one listen session, then puts it back.
+ * Ducking uses transient-may-duck focus. Pause uses media sessions when the listener is enabled.
+ */
+public final class SessionAudio {
+    private static final String TAG = "GvaSessionAudio";
+
+    private final Context context;
+    private final AudioManager audio;
+    private AudioFocusRequest focusRequest;
+    private boolean held;
+    private final List<MediaController> paused = new ArrayList<MediaController>();
+
+    public SessionAudio(Context context) {
+        this.context = context.getApplicationContext();
+        this.audio = (AudioManager) this.context.getSystemService(Context.AUDIO_SERVICE);
+    }
+
+    public synchronized void begin(SettingsStore settings) {
+        end();
+        String mode = settings.otherAudioMode();
+        if (SettingsStore.OTHER_AUDIO_OFF.equals(mode) || audio == null) {
+            return;
+        }
+        requestFocus(SettingsStore.OTHER_AUDIO_PAUSE.equals(mode));
+        if (SettingsStore.OTHER_AUDIO_PAUSE.equals(mode)) {
+            pausePlaying();
+        }
+        held = true;
+        Log.i(TAG, "other audio held mode=" + mode);
+    }
+
+    public synchronized void end() {
+        if (!held && focusRequest == null && paused.isEmpty()) {
+            return;
+        }
+        resumePaused();
+        abandonFocus();
+        held = false;
+        Log.i(TAG, "other audio restored");
+    }
+
+    private void requestFocus(boolean exclusive) {
+        try {
+            AudioAttributes attributes = new AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build();
+            int gain = exclusive
+                    ? AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
+                    : AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK;
+            if (Build.VERSION.SDK_INT >= 26) {
+                focusRequest = new AudioFocusRequest.Builder(gain)
+                        .setAudioAttributes(attributes)
+                        .setOnAudioFocusChangeListener(change -> { })
+                        .build();
+                audio.requestAudioFocus(focusRequest);
+            } else {
+                audio.requestAudioFocus(null, AudioManager.STREAM_MUSIC, gain);
+            }
+        } catch (RuntimeException error) {
+            Log.w(TAG, "audio focus request failed", error);
+        }
+    }
+
+    private void abandonFocus() {
+        try {
+            if (Build.VERSION.SDK_INT >= 26 && focusRequest != null) {
+                audio.abandonAudioFocusRequest(focusRequest);
+            } else if (audio != null) {
+                audio.abandonAudioFocus(null);
+            }
+        } catch (RuntimeException error) {
+            Log.w(TAG, "audio focus abandon failed", error);
+        }
+        focusRequest = null;
+    }
+
+    private void pausePlaying() {
+        paused.clear();
+        try {
+            MediaSessionManager manager =
+                    (MediaSessionManager) context.getSystemService(Context.MEDIA_SESSION_SERVICE);
+            if (manager == null) {
+                return;
+            }
+            ComponentName listener = new ComponentName(context, MediaListenerService.class);
+            List<MediaController> sessions = manager.getActiveSessions(listener);
+            for (MediaController controller : sessions) {
+                PlaybackState state = controller.getPlaybackState();
+                if (state != null && state.getState() == PlaybackState.STATE_PLAYING) {
+                    controller.getTransportControls().pause();
+                    paused.add(controller);
+                }
+            }
+        } catch (SecurityException error) {
+            Log.w(TAG, "media pause needs notification access");
+        } catch (RuntimeException error) {
+            Log.w(TAG, "media pause failed", error);
+        }
+    }
+
+    private void resumePaused() {
+        for (MediaController controller : paused) {
+            try {
+                controller.getTransportControls().play();
+            } catch (RuntimeException error) {
+                Log.w(TAG, "media resume failed", error);
+            }
+        }
+        paused.clear();
+    }
+}

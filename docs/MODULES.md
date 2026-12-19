@@ -1,0 +1,57 @@
+# Раскладка модулей
+
+Корень: `app/src/main/java/com/geely/voiceassistant/`.
+
+## Оболочка
+
+| Место | Роль |
+| --- | --- |
+| `MainActivity` | Главный экран: статус, «Говорить», последний ответ, список модулей. |
+| `SettingsActivity` | Активация, речь, звук, распознавание, сервис, выгрузка копии. |
+| `ListeningActivity` | Островок «Слушаю» и ярлык слушания. Микрофон сам не открывает. |
+| `ShareAddressActivity` | Приём адреса из навигатора и из «Поделиться». |
+| `AssistantService` | Один микрофон, фраза активации, сессия, исполнение, ответ. По умолчанию ответ — уведомление. Речь включается в настройках. |
+| `Actions` | Свои имена действий. `org.jarvis.VOICE` здесь нет. |
+
+Кнопки «Выше» и «Ниже» стоят на главном экране, на карточке каждого модуля. Они меняют порядок модулей и сохраняют его. В общих настройках этих кнопок нет.
+
+## Голос
+
+| Место | Роль |
+| --- | --- |
+| `speech/SpeechEngine` | Общий интерфейс движка. |
+| `speech/SherpaEngine` | Основной кандидат. |
+| `speech/VoskEngine` | Запасной движок. |
+| `voice/MicCapture` | Один захват 16 кГц. Заглушённую сессию переоткрывает один раз. |
+| `voice/CabinMicPolicy` | Звонок и именная чужая запись ставят активацию на паузу. Безымянный клиент, CarPlay и Android Auto — нет. |
+| `voice/SessionAudio` | Приглушение или пауза чужого звука на время сессии и возврат после неё. |
+| `voice/PhraseSplit` | Разбор цепочки, не больше пяти команд. |
+
+## Команды
+
+`command/CommandRouter` сначала отдаёт фразу скрипту или ярлыку, затем модулю.
+
+| Модуль | Экран |
+| --- | --- |
+| `CarModule` | `CarSettingsActivity` |
+| `CallsModule` | `CallsSettingsActivity` |
+| `BrowserModule` | `BrowserSettingsActivity` |
+| `PlayerModule` | `PlayerSettingsActivity` |
+| `NavigationModule` | `NavigationSettingsActivity` |
+| `ScriptsModule` | `ScriptsActivity`, `ScriptEditActivity` |
+| `ShortcutsModule` | `ShortcutsSettingsActivity`, `ShortcutPickerActivity` |
+| `YandexModule` | `YandexNaviSettingsActivity`. На главном списке скрыт. |
+
+`car/CarAdapter` — единственный вход в ECarX. `car/CarCatalog` хранит семейства команд и отличия моделей Atlas, Preface и Monjaro. Номера свойств в `car/CarIds` предварительные, пока их не сверят на головном устройстве.
+
+## Данные и виджет
+
+| Место | Роль |
+| --- | --- |
+| `store/SettingsStore` | Настройки приложения, файл `gva_settings`. |
+| `store/UserLibrary` | Скрипты, ярлыки, закладки, синонимы, адреса и свой формат копии. |
+| `widget/VoiceWidgetProvider` | Карточка на рабочем столе Atlas. Ширина по умолчанию 480 dp, высота 88 dp. |
+| `widget/VoiceWidgetVisibility` | Видна ли карточка на домашнем экране. |
+| `ui/Graphite` | Свои графитовые экраны. Нижний отступ 150 px под климатическую панель. |
+
+Импорт резервной копии в коде библиотеки есть, отдельной кнопки загрузки на экране настроек пока нет. Вкладка обновления в эту поставку не входит.

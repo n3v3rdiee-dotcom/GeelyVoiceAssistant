@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.GeelyVoiceAssistant" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/graphite_bg</item>
+        <item name="android:statusBarColor">@color/graphite_bg</item>
+        <item name="android:navigationBarColor">@color/graphite_bg</item>
+        <item name="android:textColorPrimary">@color/graphite_text</item>
+        <item name="android:colorAccent">@color/graphite_accent</item>
+    </style>
+    <style name="Theme.GeelyVoiceAssistant.Translucent" parent="@android:style/Theme.Translucent.NoTitleBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:backgroundDimEnabled">false</item>
+    </style>
+</resources>

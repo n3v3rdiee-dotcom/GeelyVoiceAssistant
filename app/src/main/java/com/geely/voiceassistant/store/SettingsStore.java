@@ -1,0 +1,253 @@
+package com.geely.voiceassistant.store;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+
+/** Application preferences. Screens write here and never execute commands. */
+public final class SettingsStore {
+    public static final String FILE = "gva_settings";
+    public static final String OTHER_AUDIO_DUCK = "duck";
+    public static final String OTHER_AUDIO_PAUSE = "pause";
+    public static final String OTHER_AUDIO_OFF = "off";
+    public static final String ENGINE_SHERPA = "sherpa";
+    public static final String ENGINE_VOSK = "vosk";
+    public static final String DEFAULT_WAKE_PHRASE = "привет джилли";
+
+    public static final String[] MODULE_IDS = {
+            "car", "calls", "browser", "player", "navigation", "scripts", "shortcuts", "yandex"
+    };
+
+    private final SharedPreferences prefs;
+
+    public SettingsStore(Context context) {
+        prefs = context.getApplicationContext().getSharedPreferences(FILE, Context.MODE_PRIVATE);
+    }
+
+    public SharedPreferences raw() {
+        return prefs;
+    }
+
+    public boolean wakeEnabled() {
+        return prefs.getBoolean("wake_enabled", true);
+    }
+
+    public void setWakeEnabled(boolean value) {
+        prefs.edit().putBoolean("wake_enabled", value).apply();
+    }
+
+    public String wakePhrase() {
+        String phrase = prefs.getString("wake_phrase", DEFAULT_WAKE_PHRASE);
+        if (phrase == null || phrase.trim().isEmpty()) {
+            return DEFAULT_WAKE_PHRASE;
+        }
+        return phrase.trim();
+    }
+
+    public void setWakePhrase(String phrase) {
+        prefs.edit().putString("wake_phrase", phrase == null ? "" : phrase.trim()).apply();
+    }
+
+    public boolean passengerPause() {
+        return prefs.getBoolean("passenger_pause", false);
+    }
+
+    public void setPassengerPause(boolean value) {
+        prefs.edit().putBoolean("passenger_pause", value).apply();
+    }
+
+    public String speechEngine() {
+        String engine = prefs.getString("speech_engine", ENGINE_SHERPA);
+        return ENGINE_VOSK.equals(engine) ? ENGINE_VOSK : ENGINE_SHERPA;
+    }
+
+    public void setSpeechEngine(String engine) {
+        prefs.edit().putString("speech_engine", ENGINE_VOSK.equals(engine) ? ENGINE_VOSK : ENGINE_SHERPA).apply();
+    }
+
+    public int listenTimeoutMs() {
+        return clamp(prefs.getInt("listen_timeout_ms", 8000), 3000, 20000);
+    }
+
+    public void setListenTimeoutMs(int value) {
+        prefs.edit().putInt("listen_timeout_ms", clamp(value, 3000, 20000)).apply();
+    }
+
+    public int resultDelayMs() {
+        return clamp(prefs.getInt("result_delay_ms", 350), 0, 2000);
+    }
+
+    public void setResultDelayMs(int value) {
+        prefs.edit().putInt("result_delay_ms", clamp(value, 0, 2000)).apply();
+    }
+
+    public int commandGapMs() {
+        return clamp(prefs.getInt("command_gap_ms", 400), 0, 3000);
+    }
+
+    public void setCommandGapMs(int value) {
+        prefs.edit().putInt("command_gap_ms", clamp(value, 0, 3000)).apply();
+    }
+
+    public boolean noiseSuppress() {
+        return prefs.getBoolean("noise_suppress", true);
+    }
+
+    public void setNoiseSuppress(boolean value) {
+        prefs.edit().putBoolean("noise_suppress", value).apply();
+    }
+
+    public boolean echoCancel() {
+        return prefs.getBoolean("echo_cancel", true);
+    }
+
+    public void setEchoCancel(boolean value) {
+        prefs.edit().putBoolean("echo_cancel", value).apply();
+    }
+
+    public boolean ttsEnabled() {
+        return prefs.getBoolean("tts_enabled", false);
+    }
+
+    public void setTtsEnabled(boolean value) {
+        prefs.edit().putBoolean("tts_enabled", value).apply();
+    }
+
+    public boolean shortReplies() {
+        return prefs.getBoolean("short_replies", false);
+    }
+
+    public void setShortReplies(boolean value) {
+        prefs.edit().putBoolean("short_replies", value).apply();
+    }
+
+    /** duck, pause, or off. Default ducks other audio for the whole listen session. */
+    public String otherAudioMode() {
+        String mode = prefs.getString("other_audio_mode", OTHER_AUDIO_DUCK);
+        if (OTHER_AUDIO_PAUSE.equals(mode) || OTHER_AUDIO_OFF.equals(mode)) {
+            return mode;
+        }
+        return OTHER_AUDIO_DUCK;
+    }
+
+    public void setOtherAudioMode(String mode) {
+        if (!OTHER_AUDIO_PAUSE.equals(mode) && !OTHER_AUDIO_OFF.equals(mode)) {
+            mode = OTHER_AUDIO_DUCK;
+        }
+        prefs.edit().putString("other_audio_mode", mode).apply();
+    }
+
+    public boolean earconsEnabled() {
+        return prefs.getBoolean("earcons_enabled", true);
+    }
+
+    public void setEarconsEnabled(boolean value) {
+        prefs.edit().putBoolean("earcons_enabled", value).apply();
+    }
+
+    public boolean autostart() {
+        return prefs.getBoolean("autostart", true);
+    }
+
+    public void setAutostart(boolean value) {
+        prefs.edit().putBoolean("autostart", value).apply();
+    }
+
+    public String lastResult() {
+        return prefs.getString("last_result", "");
+    }
+
+    public void setLastResult(String value) {
+        prefs.edit().putString("last_result", value == null ? "" : value).apply();
+    }
+
+    public String carModel() {
+        String model = prefs.getString("car_model", "atlas");
+        if ("preface".equals(model) || "monjaro".equals(model) || "other".equals(model)) {
+            return model;
+        }
+        return "atlas";
+    }
+
+    public void setCarModel(String model) {
+        prefs.edit().putString("car_model", model).apply();
+    }
+
+    public boolean moduleEnabled(String id) {
+        return prefs.getBoolean("module_" + id, true);
+    }
+
+    public void setModuleEnabled(String id, boolean enabled) {
+        prefs.edit().putBoolean("module_" + id, enabled).apply();
+    }
+
+    public List<String> moduleOrder() {
+        String saved = prefs.getString("module_order", "");
+        LinkedHashSet<String> order = new LinkedHashSet<String>();
+        if (saved != null && !saved.isEmpty()) {
+            order.addAll(Arrays.asList(saved.split(",")));
+        }
+        for (String id : MODULE_IDS) {
+            order.add(id);
+        }
+        order.remove("yandex");
+        return new ArrayList<String>(order);
+    }
+
+    public void setModuleOrder(List<String> order) {
+        StringBuilder builder = new StringBuilder();
+        for (String id : order) {
+            if ("yandex".equals(id)) {
+                continue;
+            }
+            if (builder.length() > 0) {
+                builder.append(',');
+            }
+            builder.append(id);
+        }
+        prefs.edit().putString("module_order", builder.toString()).apply();
+    }
+
+    public boolean functionDisabled(String functionId) {
+        return disabledFunctions().contains(functionId);
+    }
+
+    public Set<String> disabledFunctions() {
+        Set<String> stored = prefs.getStringSet("disabled_functions", null);
+        return stored == null ? new LinkedHashSet<String>() : new LinkedHashSet<String>(stored);
+    }
+
+    public void setFunctionDisabled(String functionId, boolean disabled) {
+        Set<String> next = disabledFunctions();
+        if (disabled) {
+            next.add(functionId);
+        } else {
+            next.remove(functionId);
+        }
+        prefs.edit().putStringSet("disabled_functions", next).apply();
+    }
+
+    public String defaultApp(String category) {
+        return prefs.getString("default_app_" + category, "");
+    }
+
+    public void setDefaultApp(String category, String packageName) {
+        prefs.edit().putString("default_app_" + category, packageName == null ? "" : packageName).apply();
+    }
+
+    public int phonebookProfile() {
+        return prefs.getInt("phonebook_profile", 0);
+    }
+
+    public void setPhonebookProfile(int profile) {
+        prefs.edit().putInt("phonebook_profile", profile == 1 ? 1 : 0).apply();
+    }
+
+    private static int clamp(int value, int min, int max) {
+        return Math.max(min, Math.min(max, value));
+    }
+}

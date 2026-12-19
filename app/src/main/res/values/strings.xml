@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">GeelyVoiceAssistant</string>
+    <string name="listen_shortcut">Слушать</string>
+    <string name="listening">Слушаю</string>
+    <string name="voice_widget_title">Голосовой помощник</string>
+    <string name="voice_widget_status">Слушаю</string>
+    <string name="voice_widget_listen">Слушаю</string>
+    <string name="voice_widget_idle_phrase">Скажите «%1$s»</string>
+    <string name="voice_widget_idle_off">Нажмите, чтобы говорить</string>
+    <string name="voice_widget_font_title">Размер текста</string>
+    <string name="voice_widget_font_preview">Слушаю · %1$d</string>
+    <string name="voice_widget_font_save">Сохранить</string>
+    <string name="voice_widget_description">Запуск голосовой сессии GeelyVoiceAssistant</string>
+    <string name="notification_channel">Голосовой помощник</string>
+    <string name="notification_idle">Ожидание команды</string>
+    <string name="notification_listen">Слушаю</string>
+    <string name="notification_reply_channel">Ответ команды</string>
+</resources>

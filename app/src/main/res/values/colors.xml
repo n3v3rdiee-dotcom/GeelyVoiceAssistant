@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="graphite_bg">#171717</color>
+    <color name="graphite_card">#262626</color>
+    <color name="graphite_raised">#333333</color>
+    <color name="graphite_text">#F5F5F5</color>
+    <color name="graphite_muted">#D4D4D4</color>
+    <color name="graphite_accent">#7893A0</color>
+    <color name="graphite_on_accent">#071014</color>
+</resources>

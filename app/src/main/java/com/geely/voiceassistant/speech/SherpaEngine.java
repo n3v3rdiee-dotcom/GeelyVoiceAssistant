@@ -1,0 +1,156 @@
+package com.geely.voiceassistant.speech;
+
+import android.content.res.AssetManager;
+import com.k2fsa.sherpa.onnx.EndpointConfig;
+import com.k2fsa.sherpa.onnx.FeatureConfig;
+import com.k2fsa.sherpa.onnx.OnlineModelConfig;
+import com.k2fsa.sherpa.onnx.OnlineRecognizer;
+import com.k2fsa.sherpa.onnx.OnlineRecognizerConfig;
+import com.k2fsa.sherpa.onnx.OnlineStream;
+import com.k2fsa.sherpa.onnx.OnlineTransducerModelConfig;
+import java.util.List;
+
+/** Primary candidate: streaming Zipformer Russian int8. */
+final class SherpaEngine implements SpeechEngine {
+    private final AssetManager assets;
+    private OnlineRecognizer recognizer;
+    private OnlineStream stream;
+    private String lastPartial = "";
+    private String lastError = "Движок sherpa-onnx ещё не запущен";
+
+    SherpaEngine(AssetManager assets) {
+        this.assets = assets;
+    }
+
+    @Override
+    public String id() {
+        return "sherpa";
+    }
+
+    @Override
+    public synchronized boolean start() {
+        stop();
+        try {
+            FeatureConfig features = new FeatureConfig();
+            features.setSampleRate(16000);
+            features.setFeatureDim(80);
+
+            OnlineTransducerModelConfig transducer = new OnlineTransducerModelConfig();
+            transducer.setEncoder("sherpa-ru/encoder.int8.onnx");
+            transducer.setDecoder("sherpa-ru/decoder.onnx");
+            transducer.setJoiner("sherpa-ru/joiner.int8.onnx");
+
+            OnlineModelConfig model = new OnlineModelConfig();
+            model.setTransducer(transducer);
+            model.setTokens("sherpa-ru/tokens.txt");
+            model.setNumThreads(2);
+            model.setProvider("cpu");
+            model.setModelType("zipformer2");
+            model.setModelingUnit("bpe");
+            model.setBpeVocab("sherpa-ru/bpe.model");
+
+            OnlineRecognizerConfig config = new OnlineRecognizerConfig();
+            config.setFeatConfig(features);
+            config.setModelConfig(model);
+            config.setEndpointConfig(new EndpointConfig());
+            config.setEnableEndpoint(true);
+            config.setDecodingMethod("greedy_search");
+
+            recognizer = new OnlineRecognizer(assets, config);
+            stream = recognizer.createStream("");
+            lastError = "sherpa-onnx готов";
+            return true;
+        } catch (Throwable error) {
+            lastError = "sherpa-onnx не запустился: " + error.getMessage();
+            stop();
+            return false;
+        }
+    }
+
+    @Override
+    public void setVocabulary(List<String> phrases) {
+        // Hotwords stay optional until a cabin measurement. The command dictionary is applied after recognition.
+    }
+
+    @Override
+    public synchronized void accept(short[] pcm, int count) {
+        if (recognizer == null || stream == null || pcm == null || count <= 0) {
+            return;
+        }
+        float[] samples = new float[count];
+        for (int i = 0; i < count; i++) {
+            samples[i] = pcm[i] / 32768f;
+        }
+        stream.acceptWaveform(samples, 16000);
+        while (recognizer.isReady(stream)) {
+            recognizer.decode(stream);
+        }
+        lastPartial = text();
+    }
+
+    @Override
+    public String partial() {
+        return lastPartial;
+    }
+
+    @Override
+    public synchronized String finishUtterance() {
+        if (stream != null) {
+            stream.inputFinished();
+            while (recognizer != null && recognizer.isReady(stream)) {
+                recognizer.decode(stream);
+            }
+        }
+        String result = text();
+        resetUtterance();
+        return result;
+    }
+
+    @Override
+    public synchronized boolean endpoint() {
+        return recognizer != null && stream != null && recognizer.isEndpoint(stream);
+    }
+
+    @Override
+    public synchronized void resetUtterance() {
+        lastPartial = "";
+        if (recognizer == null) {
+            return;
+        }
+        // InputFinished permanently closes a stream. The next utterance needs a new one.
+        if (stream != null) {
+            stream.release();
+        }
+        stream = recognizer.createStream("");
+    }
+
+    @Override
+    public synchronized void stop() {
+        if (stream != null) {
+            stream.release();
+            stream = null;
+        }
+        if (recognizer != null) {
+            recognizer.release();
+            recognizer = null;
+        }
+    }
+
+    @Override
+    public boolean ready() {
+        return recognizer != null && stream != null;
+    }
+
+    @Override
+    public String status() {
+        return lastError;
+    }
+
+    private String text() {
+        if (recognizer == null || stream == null) {
+            return "";
+        }
+        String value = recognizer.getResult(stream).getText();
+        return value == null ? "" : value.trim();
+    }
+}
