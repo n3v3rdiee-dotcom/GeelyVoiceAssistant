@@ -15,6 +15,7 @@ public final class AssistantState {
         public final boolean listening;
         public final String detail;
         public final String error;
+        public final boolean workerAlive;
 
         Snapshot(
                 boolean startRequested,
@@ -25,7 +26,8 @@ public final class AssistantState {
                 boolean engineReady,
                 boolean listening,
                 String detail,
-                String error) {
+                String error,
+                boolean workerAlive) {
             this.startRequested = startRequested;
             this.startAccepted = startAccepted;
             this.created = created;
@@ -35,9 +37,13 @@ public final class AssistantState {
             this.listening = listening;
             this.detail = detail == null ? "" : detail;
             this.error = error == null ? "" : error;
+            this.workerAlive = workerAlive;
         }
 
         public String screenLine(boolean wakeEnabled, String wakePhrase) {
+            if (workerExpected && !workerAlive) {
+                return error.isEmpty() ? "Рабочий поток голоса остановился" : error;
+            }
             if (!error.isEmpty() && (!recording || !engineReady)) {
                 return error;
             }
@@ -59,6 +65,9 @@ public final class AssistantState {
         public String widgetLine(boolean wakeEnabled, String wakePhrase) {
             if (listening) {
                 return "Слушаю";
+            }
+            if (workerExpected && !workerAlive) {
+                return error.isEmpty() ? "Рабочий поток голоса остановился" : error;
             }
             if (!error.isEmpty() && (!recording || !engineReady)) {
                 return error;
@@ -82,6 +91,8 @@ public final class AssistantState {
     private static boolean listening;
     private static String detail = "Служба микрофона ещё не запускалась";
     private static String error = "";
+    private static boolean workerAlive;
+    private static boolean workerExpected;
 
     private AssistantState() {
     }
@@ -96,6 +107,8 @@ public final class AssistantState {
         listening = false;
         detail = "Служба микрофона ещё не запускалась";
         error = "";
+        workerAlive = false;
+        workerExpected = false;
     }
 
     public static synchronized void notePermissionMissing() {
@@ -151,12 +164,39 @@ public final class AssistantState {
     public static synchronized void noteRecording(boolean value) {
         recording = value;
         if (value) {
-            if (error.startsWith("Микрофон") || error.startsWith("Служба на переднем плане")) {
+            if (error.startsWith("Микрофон") || error.startsWith("Служба на переднем плане")
+                    || error.startsWith("Чтение микрофона") || error.startsWith("Ошибка чтения")
+                    || error.startsWith("Нет разрешения")) {
                 error = "";
             }
             detail = listening ? "Слушаю" : "Микрофон пишет";
-        } else if (foreground) {
+        } else if (foreground && error.isEmpty()) {
             error = "Служба на переднем плане, микрофон не пишет";
+            detail = error;
+        } else if (foreground && !error.isEmpty()) {
+            detail = error;
+        }
+    }
+
+    public static synchronized void noteMicFailure(String reason) {
+        recording = false;
+        error = reason == null || reason.isEmpty() ? "Микрофон не пишет" : reason;
+        detail = error;
+    }
+
+    public static synchronized void noteWorker(boolean alive) {
+        workerAlive = alive;
+        if (alive) {
+            workerExpected = true;
+            if ("Рабочий поток голоса остановился".equals(error)) {
+                error = "";
+            }
+            return;
+        }
+        if (workerExpected) {
+            recording = false;
+            listening = false;
+            error = "Рабочий поток голоса остановился";
             detail = error;
         }
     }
@@ -194,6 +234,8 @@ public final class AssistantState {
         recording = false;
         engineReady = false;
         listening = false;
+        workerAlive = false;
+        workerExpected = false;
         error = "Служба микрофона остановлена";
         detail = error;
     }
@@ -212,6 +254,7 @@ public final class AssistantState {
                 engineReady,
                 listening,
                 detail,
-                error);
+                error,
+                workerAlive);
     }
 }

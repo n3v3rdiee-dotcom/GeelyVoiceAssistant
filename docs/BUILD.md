@@ -28,7 +28,7 @@ Vosk, его архив модели и выбор движка из этой п
 app/build/outputs/apk/debug/app-debug.apk
 ```
 
-На этой машине debug APK после перехода на один движок занял 77241875 байт, около 74 МиБ. Внутри модель `sherpa-ru` и `arm64-v8a`. Файлов Vosk в APK нет.
+На этой машине debug APK после диагностики WAV занял 77373231 байт. Внутри модель `sherpa-ru`, `arm64-v8a` и отладочные клипы `diag/`. Файлов Vosk в APK нет. Release APK эти клипы не содержит.
 
 GitHub Actions в `.github/workflows/android.yml` гоняет unit-тесты, `assembleDebug` и `lintDebug`.
 
@@ -68,6 +68,14 @@ adb shell cmd notification allow_listener com.geely.voiceassistant/com.geely.voi
 ```
 
 Неэкспортированные экраны настроек открываются из самого приложения, не через `adb shell am start`.
+
+Диагностика микрофона в debug-сборке:
+
+```text
+adb shell am start -n com.geely.voiceassistant/.MicAsrDiagnosticActivity --ez wav true
+```
+
+Эта проверка подаёт WAV `diag/privet-dzhilli.wav` и `diag/kakaya-temperatura.wav` прямо в sherpa-onnx, без `AudioRecord`. Клипы синтезированы голосом Milena и не взяты из Jarvis. На `emulator-5554` обе фразы дошли до модели, decode, endpoint и итогового текста: «привет джилли» и «какая температура».
 
 ## Что на эмуляторе не закрывается
 

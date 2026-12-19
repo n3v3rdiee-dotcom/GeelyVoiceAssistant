@@ -45,4 +45,25 @@ public class AssistantStateTest {
         AssistantState.noteStopped();
         Assert.assertEquals("Служба микрофона остановлена", AssistantState.snapshot().screenLine(true, "привет джилли"));
     }
+
+    @Test
+    public void deadWorkerDoesNotShowWakeWaiting() {
+        AssistantState.noteForeground();
+        AssistantState.noteWorker(true);
+        AssistantState.noteRecording(true);
+        AssistantState.noteEngine(true, "sherpa-onnx готов");
+        AssistantState.noteWorker(false);
+        AssistantState.Snapshot snapshot = AssistantState.snapshot();
+        Assert.assertEquals("Рабочий поток голоса остановился", snapshot.screenLine(true, "привет джилли"));
+        Assert.assertFalse(snapshot.screenLine(true, "привет джилли").contains("Ожидание фразы"));
+        Assert.assertEquals("Рабочий поток голоса остановился", snapshot.widgetLine(true, "привет джилли"));
+    }
+
+    @Test
+    public void micFailureKeepsTheRealReason() {
+        AssistantState.noteForeground();
+        AssistantState.noteMicFailure("Микрофон оборвался");
+        Assert.assertEquals("Микрофон оборвался", AssistantState.snapshot().screenLine(true, "привет джилли"));
+        Assert.assertFalse(AssistantState.snapshot().recording);
+    }
 }

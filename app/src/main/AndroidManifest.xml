@@ -77,6 +77,7 @@
         </activity>
 
         <activity android:name=".SettingsActivity" android:exported="false" />
+        <activity android:name=".MicAsrDiagnosticActivity" android:exported="false" />
         <activity android:name=".AppDefaultsActivity" android:exported="false" />
         <activity android:name=".AppPickerActivity" android:exported="false" />
         <activity android:name=".CallsSettingsActivity" android:exported="false" />

@@ -20,10 +20,12 @@ public final class MicCapture {
     private int lastRead;
     private int lastRecordingState = AudioRecord.RECORDSTATE_STOPPED;
     private int zeroBuffers;
+    private boolean failed;
+    private String failure = "";
     private MicLevel lastLevel = new MicLevel(0, 0, true);
 
     public boolean open(boolean noise, boolean echo) {
-        if (record != null && record.getRecordingState() == AudioRecord.RECORDSTATE_RECORDING) {
+        if (recording()) {
             return true;
         }
         long now = SystemClock.elapsedRealtime();
@@ -42,8 +44,7 @@ public final class MicCapture {
                     buffer);
             if (record.getState() != AudioRecord.STATE_INITIALIZED) {
                 Log.w(TAG, "microphone open failed: state=" + record.getState());
-                close();
-                retry.fail(now);
+                fail("Микрофон не открылся", now);
                 return false;
             }
             if (noise && NoiseSuppressor.isAvailable()) {
@@ -56,22 +57,22 @@ public final class MicCapture {
             lastRecordingState = record.getRecordingState();
             if (lastRecordingState != AudioRecord.RECORDSTATE_RECORDING) {
                 Log.w(TAG, "microphone start failed: recordingState=" + lastRecordingState);
-                close();
-                retry.fail(now);
+                fail("Микрофон не начал запись", now);
                 return false;
             }
+            failed = false;
+            failure = "";
+            lastRead = 0;
             retry.ok();
             Log.i(TAG, "recording state=" + lastRecordingState);
             return true;
         } catch (SecurityException error) {
             Log.w(TAG, "microphone permission missing", error);
-            close();
-            retry.fail(now);
+            fail("Нет разрешения на микрофон", now);
             return false;
         } catch (RuntimeException error) {
             Log.w(TAG, "microphone open failed", error);
-            close();
-            retry.fail(now);
+            fail("Микрофон не открылся", now);
             return false;
         }
     }
@@ -79,6 +80,9 @@ public final class MicCapture {
     public int read(short[] buffer) {
         if (record == null) {
             lastRead = AudioRecord.ERROR_INVALID_OPERATION;
+            if (!failed) {
+                fail("Микрофон не открыт", SystemClock.elapsedRealtime());
+            }
             return lastRead;
         }
         int read;
@@ -87,6 +91,7 @@ public final class MicCapture {
         } catch (RuntimeException error) {
             Log.w(TAG, "microphone read failed", error);
             lastRead = AudioRecord.ERROR_INVALID_OPERATION;
+            fail("Чтение микрофона сорвалось", SystemClock.elapsedRealtime());
             return lastRead;
         }
         lastRead = read;
@@ -95,15 +100,14 @@ public final class MicCapture {
         } catch (RuntimeException ignored) {
             lastRecordingState = AudioRecord.RECORDSTATE_STOPPED;
         }
-        if (read == AudioRecord.ERROR_DEAD_OBJECT) {
-            Log.w(TAG, "microphone dead object, recordingState=" + lastRecordingState);
-            retry.fail(SystemClock.elapsedRealtime());
-            close();
-            return read;
-        }
         if (read < 0) {
             Log.w(TAG, "microphone read error=" + read + " recordingState=" + lastRecordingState);
+            fail(readReason(read), SystemClock.elapsedRealtime());
             return read;
+        }
+        if (lastRecordingState != AudioRecord.RECORDSTATE_RECORDING) {
+            fail("Микрофон перестал писать", SystemClock.elapsedRealtime());
+            return AudioRecord.ERROR_INVALID_OPERATION;
         }
         lastLevel = MicLevel.of(buffer, read);
         if (lastLevel.zero) {
@@ -141,7 +145,30 @@ public final class MicCapture {
     }
 
     public boolean recording() {
-        return record != null && lastRecordingState == AudioRecord.RECORDSTATE_RECORDING;
+        return !failed
+                && record != null
+                && lastRecordingState == AudioRecord.RECORDSTATE_RECORDING
+                && lastRead >= 0;
+    }
+
+    public String failureReason() {
+        return failure;
+    }
+
+    public int lastRead() {
+        return lastRead;
+    }
+
+    public int recordingState() {
+        return lastRecordingState;
+    }
+
+    public int rms() {
+        return lastLevel.rms;
+    }
+
+    public int peak() {
+        return lastLevel.peak;
     }
 
     public String diagnostic(String partial, boolean wakeMatch) {
@@ -172,5 +199,25 @@ public final class MicCapture {
             record = null;
         }
         lastRecordingState = AudioRecord.RECORDSTATE_STOPPED;
+    }
+
+    private void fail(String reason, long now) {
+        failed = true;
+        failure = reason == null || reason.isEmpty() ? "Микрофон не пишет" : reason;
+        retry.fail(now);
+        close();
+    }
+
+    public static String readReason(int read) {
+        if (read == AudioRecord.ERROR_DEAD_OBJECT) {
+            return "Микрофон оборвался";
+        }
+        if (read == AudioRecord.ERROR_INVALID_OPERATION) {
+            return "Микрофон не готов к чтению";
+        }
+        if (read == AudioRecord.ERROR_BAD_VALUE) {
+            return "Микрофон получил неверный буфер";
+        }
+        return "Ошибка чтения микрофона " + read;
     }
 }

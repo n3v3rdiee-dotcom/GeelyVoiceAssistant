@@ -28,6 +28,7 @@ import com.geely.voiceassistant.voice.PhraseSplit;
 import com.geely.voiceassistant.voice.PollGate;
 import com.geely.voiceassistant.voice.SessionAudio;
 import com.geely.voiceassistant.voice.Speaker;
+import com.geely.voiceassistant.voice.VoiceChain;
 import com.geely.voiceassistant.widget.VoiceWidgetProvider;
 /** Foreground voice path: one microphone, wake phrase, listen session, then command text. */
 public final class AssistantService extends Service {
@@ -172,6 +173,8 @@ public final class AssistantService extends Service {
 
     private void startWorker() {
         running = true;
+        AssistantState.noteWorker(true);
+        VoiceChain.noteWorker(true);
         worker = new Thread(this::loop, "gva-mic");
         worker.start();
     }
@@ -228,9 +231,11 @@ public final class AssistantService extends Service {
         if (!engine.start()) {
             Log.w(TAG, engine.status());
             AssistantState.noteEngine(false, engine.status());
+            VoiceChain.noteModel(false, engine.status());
         } else {
             engine.resetUtterance();
             AssistantState.noteEngine(true, engine.status());
+            VoiceChain.noteModel(true, engine.status());
             Log.i(TAG, engine.status());
         }
         publishStatus();
@@ -242,67 +247,16 @@ public final class AssistantService extends Service {
             short[] buffer = new short[1600];
             long nextDiagnostic = 0;
             while (running) {
-                drainQueue();
-                if (mic == null) {
-                    break;
-                }
-                if (!ensureMic()) {
-                    AssistantState.noteRecording(false);
+                try {
+                    nextDiagnostic = step(buffer, nextDiagnostic);
+                } catch (RuntimeException error) {
+                    Log.w(TAG, "voice step failed", error);
+                    AssistantState.noteError("Сбой голосового шага, служба продолжает работу");
+                    VoiceChain.noteModel(engine != null && engine.ready(),
+                            engine == null ? "движок не создан" : engine.status());
+                    recoverEngine();
                     publishStatus();
                     sleep(400);
-                    continue;
-                }
-                refreshCabinPoll();
-                if (cachedSilenced) {
-                    mic.reopenOnce(settings.noiseSuppress(), settings.echoCancel());
-                }
-                int read = mic.read(buffer);
-                AssistantState.noteRecording(mic.recording());
-                publishStatus();
-                if (read == android.media.AudioRecord.ERROR_DEAD_OBJECT || read < 0) {
-                    sleep(400);
-                    continue;
-                }
-                if (read == 0) {
-                    sleep(20);
-                    continue;
-                }
-                String heard = "";
-                boolean wakeMatch = false;
-                if (engine != null && engine.ready()) {
-                    if (session) {
-                        if (!debugSession) {
-                            followSession(buffer, read);
-                        }
-                    } else if (settings.wakeEnabled() && !pausedWake()) {
-                        engine.accept(buffer, read);
-                        heard = engine.partial();
-                        if (engine.endpoint()) {
-                            String finished = engine.finishUtterance();
-                            if (finished != null && !finished.trim().isEmpty()) {
-                                heard = finished;
-                            }
-                        }
-                        if (heard != null && !heard.trim().isEmpty() && !heard.equals(lastWakeHeard)) {
-                            lastWakeHeard = heard;
-                            if (SpeechLog.includeText(BuildConfig.DEBUG)) {
-                                Log.i(TAG, "wake heard: " + heard);
-                            }
-                        }
-                        wakeMatch = PhraseSplit.containsNormalizedPhrase(
-                                PhraseSplit.normalize(heard), normalizedWakePhrase());
-                        if (wakeMatch) {
-                            engine.resetUtterance();
-                            beginSession("wake");
-                        } else if (engine.endpoint()) {
-                            engine.resetUtterance();
-                        }
-                    }
-                }
-                long now = SystemClock.elapsedRealtime();
-                if (now >= nextDiagnostic) {
-                    nextDiagnostic = now + 1000;
-                    Log.i(TAG, mic.diagnostic(SpeechLog.partial(BuildConfig.DEBUG, heard), wakeMatch));
                 }
             }
         } finally {
@@ -316,14 +270,128 @@ public final class AssistantService extends Service {
                 engine.stop();
                 engine = null;
             }
+            VoiceChain.noteWorker(false);
+            VoiceChain.noteMic(false, 0, 0, 0, 0, "");
+            if (running) {
+                AssistantState.noteWorker(false);
+                publishStatus();
+            }
         }
+    }
+
+    private long step(short[] buffer, long nextDiagnostic) {
+        drainQueue();
+        if (mic == null) {
+            AssistantState.noteMicFailure("Микрофон не создан");
+            publishStatus();
+            sleep(400);
+            return nextDiagnostic;
+        }
+        if (!ensureMic()) {
+            String reason = mic.failureReason();
+            AssistantState.noteMicFailure(reason.isEmpty() ? "Микрофон не пишет" : reason);
+            publishMic();
+            publishStatus();
+            sleep(400);
+            return nextDiagnostic;
+        }
+        refreshCabinPoll();
+        if (cachedSilenced) {
+            mic.reopenOnce(settings.noiseSuppress(), settings.echoCancel());
+        }
+        int read = mic.read(buffer);
+        publishMic();
+        if (read < 0) {
+            AssistantState.noteMicFailure(mic.failureReason());
+            publishStatus();
+            sleep(400);
+            return nextDiagnostic;
+        }
+        AssistantState.noteRecording(mic.recording());
+        publishStatus();
+        if (read == 0) {
+            sleep(20);
+            return nextDiagnostic;
+        }
+        String heard = "";
+        boolean wakeMatch = false;
+        boolean endpoint = false;
+        if (engine != null && engine.ready()) {
+            if (session) {
+                if (!debugSession) {
+                    followSession(buffer, read);
+                }
+            } else if (settings.wakeEnabled() && !pausedWake()) {
+                engine.accept(buffer, read);
+                heard = engine.partial();
+                endpoint = engine.endpoint();
+                VoiceChain.noteDecode(heard, endpoint);
+                if (endpoint) {
+                    String finished = engine.finishUtterance();
+                    if (finished != null && !finished.trim().isEmpty()) {
+                        heard = finished;
+                    }
+                    VoiceChain.noteFinal(heard);
+                }
+                if (heard != null && !heard.trim().isEmpty() && !heard.equals(lastWakeHeard)) {
+                    lastWakeHeard = heard;
+                    if (SpeechLog.includeText(BuildConfig.DEBUG)) {
+                        Log.i(TAG, "wake heard: " + heard);
+                    }
+                }
+                wakeMatch = PhraseSplit.containsNormalizedPhrase(
+                        PhraseSplit.normalize(heard), normalizedWakePhrase());
+                if (wakeMatch) {
+                    engine.resetUtterance();
+                    beginSession("wake");
+                } else if (endpoint) {
+                    engine.resetUtterance();
+                }
+            }
+        } else if (engine == null || !engine.ready()) {
+            recoverEngine();
+        }
+        long now = SystemClock.elapsedRealtime();
+        if (now >= nextDiagnostic) {
+            nextDiagnostic = now + 1000;
+            Log.i(TAG, mic.diagnostic(SpeechLog.partial(BuildConfig.DEBUG, heard), wakeMatch));
+        }
+        return nextDiagnostic;
+    }
+
+    private void recoverEngine() {
+        try {
+            if (engine == null || !engine.ready()) {
+                reloadEngine();
+            }
+        } catch (RuntimeException error) {
+            Log.w(TAG, "speech engine reload failed", error);
+            AssistantState.noteEngine(false, "Распознавание не перезапустилось");
+            VoiceChain.noteModel(false, "Распознавание не перезапустилось");
+        }
+    }
+
+    private void publishMic() {
+        if (mic == null) {
+            VoiceChain.noteMic(false, 0, 0, 0, 0, "Микрофон не создан");
+            return;
+        }
+        VoiceChain.noteMic(
+                mic.recording(),
+                mic.lastRead(),
+                mic.recordingState(),
+                mic.rms(),
+                mic.peak(),
+                mic.failureReason());
     }
 
     private void followSession(short[] buffer, int read) {
         engine.accept(buffer, read);
         sessionHeard = engine.partial();
+        boolean endpoint = engine.endpoint();
+        VoiceChain.noteDecode(sessionHeard, endpoint);
         boolean timedOut = SystemClock.elapsedRealtime() >= sessionDeadline;
-        boolean ended = engine.endpoint() && sessionHeard != null && !sessionHeard.isEmpty();
+        boolean ended = endpoint && sessionHeard != null && !sessionHeard.isEmpty();
         if (!timedOut && !ended && !cancelSession) {
             return;
         }
@@ -334,6 +402,7 @@ public final class AssistantService extends Service {
         if (text == null || text.trim().isEmpty()) {
             text = sessionHeard;
         }
+        VoiceChain.noteFinal(text);
         boolean timeout = text == null || text.trim().isEmpty();
         finishWithText(text, timeout);
     }
@@ -370,7 +439,7 @@ public final class AssistantService extends Service {
     }
 
     private boolean ensureMic() {
-        return mic.open(settings.noiseSuppress(), settings.echoCancel()) || mic.reopenOnce(settings.noiseSuppress(), settings.echoCancel());
+        return mic.open(settings.noiseSuppress(), settings.echoCancel());
     }
 
     private void beginSession(String source) {

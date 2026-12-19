@@ -40,6 +40,8 @@ public final class MainActivity extends Activity {
         page.addView(Graphite.button(this, "Говорить", v -> startListen()));
         page.addView(result);
         page.addView(Graphite.button(this, "Настройки", v -> startActivity(new Intent(this, SettingsActivity.class))));
+        page.addView(Graphite.button(this, "Диагностика микрофона",
+                v -> startActivity(new Intent(this, MicAsrDiagnosticActivity.class))));
         page.addView(Graphite.button(this, "О приложении", v -> showAbout()));
         modules = new LinearLayout(this);
         modules.setOrientation(LinearLayout.VERTICAL);
