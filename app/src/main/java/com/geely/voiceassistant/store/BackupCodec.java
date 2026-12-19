@@ -16,7 +16,6 @@ public final class BackupCodec {
             "wake_enabled",
             "wake_phrase",
             "passenger_pause",
-            "speech_engine",
             "listen_timeout_ms",
             "result_delay_ms",
             "command_gap_ms",

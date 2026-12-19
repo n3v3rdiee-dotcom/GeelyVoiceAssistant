@@ -8,9 +8,8 @@ import com.k2fsa.sherpa.onnx.OnlineRecognizer;
 import com.k2fsa.sherpa.onnx.OnlineRecognizerConfig;
 import com.k2fsa.sherpa.onnx.OnlineStream;
 import com.k2fsa.sherpa.onnx.OnlineTransducerModelConfig;
-import java.util.List;
 
-/** Primary candidate: streaming Zipformer Russian int8. */
+/** Streaming Zipformer Russian int8. */
 final class SherpaEngine implements SpeechEngine {
     private final AssetManager assets;
     private OnlineRecognizer recognizer;
@@ -66,11 +65,6 @@ final class SherpaEngine implements SpeechEngine {
             stop();
             return false;
         }
-    }
-
-    @Override
-    public void setVocabulary(List<String> phrases) {
-        // The command dictionary is applied after recognition.
     }
 
     @Override

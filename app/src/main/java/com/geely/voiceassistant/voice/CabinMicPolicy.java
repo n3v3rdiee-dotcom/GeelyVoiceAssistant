@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.pm.PackageManager;
 import android.media.AudioManager;
 import android.media.AudioRecordingConfiguration;
+import android.os.Build;
 import android.telephony.TelephonyManager;
 import java.util.ArrayList;
 import java.util.List;
@@ -51,6 +52,10 @@ public final class CabinMicPolicy {
 
     public static boolean captureSilenced(Context context, int sessionId) {
         if (context == null || sessionId <= 0) {
+            return false;
+        }
+        // isClientSilenced was added in Android 10. On Android 9 the capture stays as opened.
+        if (Build.VERSION.SDK_INT < 29) {
             return false;
         }
         try {

@@ -1,7 +1,5 @@
 package com.geely.voiceassistant.speech;
 
-import java.util.List;
-
 final class MissingEngine implements SpeechEngine {
     private final String reason;
 
@@ -17,10 +15,6 @@ final class MissingEngine implements SpeechEngine {
     @Override
     public boolean start() {
         return false;
-    }
-
-    @Override
-    public void setVocabulary(List<String> phrases) {
     }
 
     @Override

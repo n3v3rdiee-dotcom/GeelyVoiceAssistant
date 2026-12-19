@@ -40,4 +40,20 @@ public class BackupCodecTest {
         Assert.assertFalse(kept.has("injected"));
         Assert.assertFalse(BackupCodec.allowedKey("module_unknown"));
     }
+
+    @Test
+    public void oldBackupStillValidAndSpeechEngineIsIgnored() throws Exception {
+        JSONObject root = new JSONObject();
+        root.put("format", BackupCodec.FORMAT);
+        root.put("version", BackupCodec.VERSION);
+        JSONObject settings = new JSONObject();
+        settings.put("wake_phrase", "привет джилли");
+        settings.put("speech_engine", "vosk");
+        root.put("settings", settings);
+        Assert.assertTrue(BackupCodec.valid(root));
+        JSONObject kept = BackupCodec.allowedSettings(settings);
+        Assert.assertEquals("привет джилли", kept.getString("wake_phrase"));
+        Assert.assertFalse(kept.has("speech_engine"));
+        Assert.assertFalse(BackupCodec.allowedKey("speech_engine"));
+    }
 }

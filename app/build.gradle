@@ -8,7 +8,7 @@ android {
 
     defaultConfig {
         applicationId = "com.geely.voiceassistant"
-        minSdk = 30
+        minSdk = 28
         targetSdk = 35
         versionCode = 1
         versionName = "0.1-beta"
@@ -56,7 +56,6 @@ android {
 dependencies {
     implementation files("libs/sherpa-onnx-2.0.4.aar")
     implementation "org.jetbrains.kotlin:kotlin-stdlib:1.9.24"
-    implementation "com.alphacephei:vosk-android:0.3.75"
     testImplementation "junit:junit:4.13.2"
     testImplementation "org.json:json:20240303"
 }

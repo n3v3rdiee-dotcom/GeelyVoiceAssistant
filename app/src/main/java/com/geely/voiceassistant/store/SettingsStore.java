@@ -14,8 +14,6 @@ public final class SettingsStore {
     public static final String OTHER_AUDIO_DUCK = "duck";
     public static final String OTHER_AUDIO_PAUSE = "pause";
     public static final String OTHER_AUDIO_OFF = "off";
-    public static final String ENGINE_SHERPA = "sherpa";
-    public static final String ENGINE_VOSK = "vosk";
     public static final String DEFAULT_WAKE_PHRASE = "привет джилли";
 
     public static final String[] MODULE_IDS = {
@@ -58,15 +56,6 @@ public final class SettingsStore {
 
     public void setPassengerPause(boolean value) {
         prefs.edit().putBoolean("passenger_pause", value).apply();
-    }
-
-    public String speechEngine() {
-        String engine = prefs.getString("speech_engine", ENGINE_SHERPA);
-        return ENGINE_VOSK.equals(engine) ? ENGINE_VOSK : ENGINE_SHERPA;
-    }
-
-    public void setSpeechEngine(String engine) {
-        prefs.edit().putString("speech_engine", ENGINE_VOSK.equals(engine) ? ENGINE_VOSK : ENGINE_SHERPA).apply();
     }
 
     public int listenTimeoutMs() {

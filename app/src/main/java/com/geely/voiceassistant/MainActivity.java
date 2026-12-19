@@ -4,6 +4,7 @@ import android.Manifest;
 import android.app.Activity;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -128,13 +129,14 @@ public final class MainActivity extends Activity {
 
     private void requestNeeded() {
         List<String> needed = new ArrayList<String>();
-        String[] permissions = {
-                Manifest.permission.RECORD_AUDIO,
-                Manifest.permission.POST_NOTIFICATIONS,
-                Manifest.permission.READ_CONTACTS,
-                Manifest.permission.CALL_PHONE,
-                Manifest.permission.READ_PHONE_STATE
-        };
+        List<String> permissions = new ArrayList<String>();
+        permissions.add(Manifest.permission.RECORD_AUDIO);
+        if (Build.VERSION.SDK_INT >= 33) {
+            permissions.add(Manifest.permission.POST_NOTIFICATIONS);
+        }
+        permissions.add(Manifest.permission.READ_CONTACTS);
+        permissions.add(Manifest.permission.CALL_PHONE);
+        permissions.add(Manifest.permission.READ_PHONE_STATE);
         for (String permission : permissions) {
             if (checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) {
                 needed.add(permission);
@@ -157,7 +159,7 @@ public final class MainActivity extends Activity {
         new android.app.AlertDialog.Builder(this)
                 .setTitle("О приложении")
                 .setMessage("GeelyVoiceAssistant " + versionName()
-                        + "\nПакет com.geely.voiceassistant\nРаспознавание: sherpa-onnx, запасной движок Vosk.\nЛицензия исходного кода: MIT.")
+                        + "\nПакет com.geely.voiceassistant\nРаспознавание: sherpa-onnx.\nЛицензия исходного кода: MIT.")
                 .setPositiveButton("Закрыть", null)
                 .show();
     }

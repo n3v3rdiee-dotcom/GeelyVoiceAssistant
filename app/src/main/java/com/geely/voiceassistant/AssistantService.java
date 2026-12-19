@@ -29,8 +29,6 @@ import com.geely.voiceassistant.voice.PollGate;
 import com.geely.voiceassistant.voice.SessionAudio;
 import com.geely.voiceassistant.voice.Speaker;
 import com.geely.voiceassistant.widget.VoiceWidgetProvider;
-import java.util.List;
-
 /** Foreground voice path: one microphone, wake phrase, listen session, then command text. */
 public final class AssistantService extends Service {
     private static final String TAG = "GvaVoice";
@@ -226,16 +224,14 @@ public final class AssistantService extends Service {
         if (engine != null) {
             engine.stop();
         }
-        engine = EngineFactory.create(this, settings);
+        engine = EngineFactory.create(this);
         if (!engine.start()) {
             Log.w(TAG, engine.status());
             AssistantState.noteEngine(false, engine.status());
         } else {
-            List<String> phrases = router.vocabulary(settings.wakePhrase());
-            engine.setVocabulary(phrases);
             engine.resetUtterance();
             AssistantState.noteEngine(true, engine.status());
-            Log.i(TAG, engine.status() + ", vocabulary=" + phrases.size());
+            Log.i(TAG, engine.status());
         }
         publishStatus();
     }

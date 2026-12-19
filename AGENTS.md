@@ -29,4 +29,4 @@
 ./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
 ```
 
-APK: `app/build/outputs/apk/debug/app-debug.apk`. Отдельные flavors sherpa и Vosk не используются: обычный debug APK содержит обе офлайн-модели.
+APK: `app/build/outputs/apk/debug/app-debug.apk`. В APK только sherpa-onnx и модель `sherpa-ru`. Отдельных flavors нет. `minSdk` 28.

@@ -114,19 +114,6 @@ public final class SettingsActivity extends Activity {
 
         LinearLayout recognition = Graphite.card(this);
         recognition.addView(Graphite.text(this, "Распознавание", 20, Graphite.TEXT, true));
-        Spinner engine = new Spinner(this);
-        engine.setAdapter(new ArrayAdapter<String>(this, android.R.layout.simple_spinner_dropdown_item,
-                new String[] {"sherpa-onnx", "Vosk"}));
-        engine.setSelection(SettingsStore.ENGINE_VOSK.equals(settings.speechEngine()) ? 1 : 0);
-        engine.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
-            @Override
-            public void onItemSelected(android.widget.AdapterView<?> parent, android.view.View view, int position, long id) {
-                settings.setSpeechEngine(position == 1 ? SettingsStore.ENGINE_VOSK : SettingsStore.ENGINE_SHERPA);
-                reload();
-            }
-            @Override public void onNothingSelected(android.widget.AdapterView<?> parent) { }
-        });
-        recognition.addView(engine);
         recognition.addView(seek("Таймаут слушания, мс", settings.listenTimeoutMs(), 3000, 20000, settings::setListenTimeoutMs));
         recognition.addView(seek("Задержка итога, мс", settings.resultDelayMs(), 0, 2000, settings::setResultDelayMs));
         recognition.addView(seek("Пауза между командами, мс", settings.commandGapMs(), 0, 3000, settings::setCommandGapMs));

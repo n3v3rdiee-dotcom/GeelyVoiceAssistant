@@ -1,14 +1,10 @@
 package com.geely.voiceassistant.speech;
 
-import java.util.List;
-
-/** One recognition engine. Screens and modules never see sherpa-onnx or Vosk types. */
+/** One recognition engine. Screens and modules never see sherpa-onnx types. */
 public interface SpeechEngine {
     String id();
 
     boolean start();
-
-    void setVocabulary(List<String> phrases);
 
     void accept(short[] pcm, int count);
 
