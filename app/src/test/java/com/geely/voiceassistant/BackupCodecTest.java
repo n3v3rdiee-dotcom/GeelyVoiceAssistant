@@ -74,4 +74,16 @@ public class BackupCodecTest {
         Assert.assertFalse(kept.has("speech_engine"));
         Assert.assertFalse(BackupCodec.allowedKey("speech_engine"));
     }
+
+    @Test
+    public void audioChannelIsAnIntegerSetting() throws Exception {
+        JSONObject root = new JSONObject();
+        root.put("format", BackupCodec.FORMAT);
+        root.put("version", BackupCodec.VERSION);
+        root.put("settings", new JSONObject().put("audio_channel", 3));
+        Assert.assertTrue(BackupCodec.valid(root));
+        Assert.assertTrue(BackupCodec.allowedKey("audio_channel"));
+        root.put("settings", new JSONObject().put("audio_channel", "music"));
+        Assert.assertFalse(BackupCodec.valid(root));
+    }
 }

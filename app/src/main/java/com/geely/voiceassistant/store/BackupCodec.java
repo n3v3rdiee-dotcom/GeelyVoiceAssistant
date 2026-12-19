@@ -13,6 +13,7 @@ public final class BackupCodec {
     public static final int VERSION = 1;
 
     private static final Set<String> KEYS = new HashSet<String>(Arrays.asList(
+            "assistant_enabled",
             "wake_enabled",
             "wake_phrase",
             "passenger_pause",
@@ -23,6 +24,7 @@ public final class BackupCodec {
             "echo_cancel",
             "tts_enabled",
             "short_replies",
+            "audio_channel",
             "other_audio_mode",
             "earcons_enabled",
             "autostart",
@@ -83,7 +85,8 @@ public final class BackupCodec {
                 }
             } else if (key.equals("listen_timeout_ms") || key.equals("result_delay_ms")
                     || key.equals("command_gap_ms")
-                    || key.equals("phonebook_profile")) {
+                    || key.equals("phonebook_profile")
+                    || key.equals("audio_channel")) {
                 if (!(value instanceof Integer)) {
                     return false;
                 }

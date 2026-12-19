@@ -15,6 +15,9 @@ public final class DebugPhraseReceiver extends BroadcastReceiver {
                 != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             return;
         }
+        if (!new com.geely.voiceassistant.store.SettingsStore(context).assistantEnabled()) {
+            return;
+        }
         Intent service = new Intent(context, AssistantService.class);
         service.setAction(AssistantService.ACTION_PHRASE);
         service.putExtra(Actions.EXTRA_PHRASE, intent.getStringExtra(Actions.EXTRA_PHRASE));

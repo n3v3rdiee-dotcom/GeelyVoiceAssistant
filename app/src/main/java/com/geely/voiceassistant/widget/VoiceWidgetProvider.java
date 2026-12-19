@@ -130,23 +130,36 @@ public class VoiceWidgetProvider extends AppWidgetProvider {
         views.setTextViewTextSize(R.id.voiceWidgetTitle, TypedValue.COMPLEX_UNIT_SP, titleSp(context));
         views.setTextViewTextSize(R.id.voiceWidgetStatus, TypedValue.COMPLEX_UNIT_SP, statusSp);
         views.setTextViewText(R.id.voiceWidgetStatus, statusText(context));
-        boolean listening = AssistantState.snapshot().listening;
+        boolean enabled = new SettingsStore(context).assistantEnabled();
+        boolean listening = enabled && AssistantState.snapshot().listening;
         views.setViewVisibility(R.id.voiceWidgetMic, listening ? android.view.View.GONE : android.view.View.VISIBLE);
         views.setViewVisibility(R.id.voiceWidgetListen, listening ? android.view.View.VISIBLE : android.view.View.GONE);
         // A tap proves the card is visible even without accessibility access.
-        Intent intent = new Intent(context, AssistantService.class);
-        intent.setAction(AssistantService.ACTION_WIDGET_LISTEN);
-        PendingIntent click = PendingIntent.getForegroundService(
-                context,
-                0,
-                intent,
-                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        PendingIntent click;
+        if (enabled) {
+            Intent intent = new Intent(context, AssistantService.class);
+            intent.setAction(AssistantService.ACTION_WIDGET_LISTEN);
+            click = PendingIntent.getForegroundService(
+                    context,
+                    0,
+                    intent,
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        } else {
+            click = PendingIntent.getActivity(
+                    context,
+                    1,
+                    new Intent(context, com.geely.voiceassistant.MainActivity.class),
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        }
         views.setOnClickPendingIntent(R.id.voiceWidgetRoot, click);
         return views;
     }
 
     private static String statusText(Context context) {
         SettingsStore settings = new SettingsStore(context);
+        if (!settings.assistantEnabled()) {
+            return "Помощник недоступен";
+        }
         return AssistantState.snapshot().widgetLine(settings.wakeEnabled(), settings.wakePhrase());
     }
 

@@ -12,6 +12,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
+import android.speech.tts.TextToSpeech;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
 import android.view.Gravity;
@@ -34,6 +35,7 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.Locale;
 import org.json.JSONObject;
 
 /** Grouped settings menu in the Atlas graphite layout. Every earlier control stays reachable. */
@@ -49,6 +51,8 @@ public final class SettingsActivity extends Activity {
     private boolean notificationAccess;
     private String section;
     private OnBackInvokedCallback backCallback;
+    private TextToSpeech speechProbe;
+    private int speechProbeGeneration;
 
     @Override
     protected void attachBaseContext(Context base) {
@@ -81,6 +85,7 @@ public final class SettingsActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        stopSpeechProbe();
         if (Build.VERSION.SDK_INT >= 33 && backCallback != null) {
             getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(backCallback);
             backCallback = null;
@@ -129,6 +134,7 @@ public final class SettingsActivity extends Activity {
     }
 
     private void showMenu() {
+        stopSpeechProbe();
         LinearLayout page = page("Настройки");
         page.addView(hint("Выберите группу. Каждый пункт открывает свои переключатели и кнопки."));
 
@@ -154,6 +160,9 @@ public final class SettingsActivity extends Activity {
     }
 
     private void showSection(String id) {
+        if (!"speech".equals(id)) {
+            stopSpeechProbe();
+        }
         if ("wake".equals(id)) {
             showWake();
         } else if ("recognition".equals(id)) {
@@ -209,11 +218,49 @@ public final class SettingsActivity extends Activity {
     }
 
     private void showSpeech() {
+        stopSpeechProbe();
         LinearLayout page = page("Речь");
         LinearLayout card = card(page, "Ответ",
                 "По умолчанию ответ команды показывается уведомлением. Речь включается этим переключателем.");
+        card.addView(hint("Для речи нужен установленный системный движок синтеза. Если движка нет, его нужно установить."));
+        TextView availability = hint("Проверка синтеза речи...");
+        card.addView(availability);
         card.addView(toggle("Произносить ответ", settings.ttsEnabled(), settings::setTtsEnabled));
         card.addView(toggle("Короткие ответы", settings.shortReplies(), settings::setShortReplies));
+        card.addView(label("Аудио канал"), top(12));
+        int selected = settings.audioChannel() == 3 ? 1 : 0;
+        card.addView(choice(new String[] {"Канал телефона", "Канал музыки"}, selected, index ->
+                settings.setAudioChannel(index == 1 ? 3 : 1)), top(8));
+        probeSpeech(availability);
+    }
+
+    private void probeSpeech(TextView availability) {
+        final int generation = ++speechProbeGeneration;
+        speechProbe = new TextToSpeech(this, status -> runOnUiThread(() -> {
+            if (generation != speechProbeGeneration || isFinishing()) {
+                return;
+            }
+            boolean ready = false;
+            TextToSpeech current = speechProbe;
+            if (status == TextToSpeech.SUCCESS && current != null) {
+                int language = current.setLanguage(new Locale("ru", "RU"));
+                if (language < 0) {
+                    language = current.setLanguage(Locale.US);
+                }
+                ready = language >= 0;
+            }
+            availability.setText(ready
+                    ? "Синтез речи доступен и готов к использованию"
+                    : "Синтез речи недоступен. Ответы будут только текстом");
+        }));
+    }
+
+    private void stopSpeechProbe() {
+        speechProbeGeneration++;
+        if (speechProbe != null) {
+            speechProbe.shutdown();
+            speechProbe = null;
+        }
     }
 
     private void showSound() {
@@ -239,6 +286,9 @@ public final class SettingsActivity extends Activity {
     private void showService() {
         LinearLayout page = page("Сервис");
         LinearLayout card = card(page, "Служба", null);
+        card.addView(toggle("Помощник включён", settings.assistantEnabled(), checked -> {
+            AssistantService.setAssistantEnabled(this, checked);
+        }));
         card.addView(toggle("Запускать после загрузки", settings.autostart(), settings::setAutostart));
         if (android.os.Build.VERSION.SDK_INT >= 30) {
             card.addView(hint("Если система ограничит доступ к микрофону, откройте помощник из уведомления."));

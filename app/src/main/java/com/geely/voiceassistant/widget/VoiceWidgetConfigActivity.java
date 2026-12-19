@@ -146,7 +146,9 @@ public class VoiceWidgetConfigActivity extends Activity {
         previewTitle.setEllipsize(TextUtils.TruncateAt.END);
         SettingsStore settings = new SettingsStore(this);
         previewStatus = Graphite.text(this,
-                AssistantState.snapshot().widgetLine(settings.wakeEnabled(), settings.wakePhrase()),
+                settings.assistantEnabled()
+                        ? AssistantState.snapshot().widgetLine(settings.wakeEnabled(), settings.wakePhrase())
+                        : "Помощник недоступен",
                 sizeSp, theme.textPrimary, true);
         previewStatus.setMaxLines(1);
         previewStatus.setEllipsize(TextUtils.TruncateAt.END);

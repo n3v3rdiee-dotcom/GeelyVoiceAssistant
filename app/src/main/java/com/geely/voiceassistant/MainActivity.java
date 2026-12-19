@@ -44,6 +44,8 @@ public final class MainActivity extends Activity {
     private LinearLayout modules;
     private Spinner carModel;
     private boolean bindingCarModel;
+    private Switch assistantSwitch;
+    private boolean bindingAssistant;
 
     @Override
     protected void attachBaseContext(Context base) {
@@ -69,6 +71,22 @@ public final class MainActivity extends Activity {
         result.setPadding(0, dp(6), 0, 0);
         session.addView(result);
         session.addView(accentButton("Говорить", v -> startListen()), top(12));
+
+        LinearLayout assistant = card(page, "Помощник",
+                "Выключение останавливает слушание. Виджет сообщает, что помощник недоступен.");
+        assistantSwitch = new Switch(this);
+        assistantSwitch.setText("Включён");
+        assistantSwitch.setTextColor(Graphite.TEXT);
+        assistantSwitch.setTextSize(15);
+        assistantSwitch.setOnCheckedChangeListener((button, checked) -> {
+            if (bindingAssistant) {
+                return;
+            }
+            AssistantService.setAssistantEnabled(this, checked);
+            refreshStatus();
+        });
+        assistant.addView(assistantSwitch, top(4));
+        bindAssistantSwitch();
 
         LinearLayout car = card(page, "Модель автомобиля",
                 "Команды климата и кузова идут по выбранной модели.");
@@ -118,6 +136,7 @@ public final class MainActivity extends Activity {
         super.onResume();
         refresh();
         bindCarModel();
+        bindAssistantSwitch();
         startServiceSafe();
         main.removeCallbacks(refreshStatus);
         main.postDelayed(refreshStatus, 400);
@@ -133,12 +152,12 @@ public final class MainActivity extends Activity {
         if (status == null) {
             return;
         }
-        status.setText(AssistantState.snapshot().screenLine(settings.wakeEnabled(), settings.wakePhrase()));
+        status.setText(screenStatus());
         main.postDelayed(refreshStatus, 400);
     }
 
     private void refresh() {
-        status.setText(AssistantState.snapshot().screenLine(settings.wakeEnabled(), settings.wakePhrase()));
+        status.setText(screenStatus());
         String last = settings.lastResult();
         result.setText(last == null || last.isEmpty() ? "Последнего ответа ещё нет" : last);
         modules.removeAllViews();
@@ -244,7 +263,26 @@ public final class MainActivity extends Activity {
         startActivity(new Intent(this, screen));
     }
 
+    private String screenStatus() {
+        if (!settings.assistantEnabled()) {
+            return "Помощник недоступен";
+        }
+        return AssistantState.snapshot().screenLine(settings.wakeEnabled(), settings.wakePhrase());
+    }
+
+    private void bindAssistantSwitch() {
+        if (assistantSwitch == null) {
+            return;
+        }
+        bindingAssistant = true;
+        assistantSwitch.setChecked(settings.assistantEnabled());
+        bindingAssistant = false;
+    }
+
     private void startListen() {
+        if (!settings.assistantEnabled()) {
+            return;
+        }
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             requestNeeded();
             return;

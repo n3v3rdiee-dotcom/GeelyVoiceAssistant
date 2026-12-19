@@ -30,6 +30,14 @@ public final class SettingsStore {
         return prefs;
     }
 
+    public boolean assistantEnabled() {
+        return prefs.getBoolean("assistant_enabled", true);
+    }
+
+    public void setAssistantEnabled(boolean value) {
+        prefs.edit().putBoolean("assistant_enabled", value).apply();
+    }
+
     public boolean wakeEnabled() {
         return prefs.getBoolean("wake_enabled", true);
     }
@@ -104,6 +112,15 @@ public final class SettingsStore {
 
     public void setTtsEnabled(boolean value) {
         prefs.edit().putBoolean("tts_enabled", value).apply();
+    }
+
+    /** Phone channel is 1. Music channel is 3. Any other stored value is treated as the phone channel. */
+    public int audioChannel() {
+        return prefs.getInt("audio_channel", 1) == 3 ? 3 : 1;
+    }
+
+    public void setAudioChannel(int channel) {
+        prefs.edit().putInt("audio_channel", channel == 3 ? 3 : 1).apply();
     }
 
     public boolean shortReplies() {

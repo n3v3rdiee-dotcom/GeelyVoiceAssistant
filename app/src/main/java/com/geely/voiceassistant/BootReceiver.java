@@ -19,7 +19,9 @@ public final class BootReceiver extends BroadcastReceiver {
 
     @Override
     public void onReceive(Context context, Intent intent) {
-        if (intent == null || !new SettingsStore(context).autostart()) {
+        SettingsStore settings = new SettingsStore(context);
+        if (intent == null || !settings.assistantEnabled() || !settings.autostart()) {
+            VoiceWidgetProvider.refresh(context);
             return;
         }
         String action = intent.getAction();

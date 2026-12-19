@@ -100,7 +100,21 @@ public final class AssistantService extends Service {
         return startIfAllowed(context, null);
     }
 
+    public static void setAssistantEnabled(Context context, boolean enabled) {
+        new SettingsStore(context).setAssistantEnabled(enabled);
+        if (enabled) {
+            startIfAllowed(context);
+        } else {
+            context.stopService(new Intent(context, AssistantService.class));
+        }
+        VoiceWidgetProvider.refresh(context);
+    }
+
     static boolean startIfAllowed(Context context, String action) {
+        if (!new SettingsStore(context).assistantEnabled()) {
+            VoiceWidgetProvider.refresh(context);
+            return false;
+        }
         if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             AssistantState.notePermissionMissing();
             VoiceWidgetProvider.refresh(context);
@@ -123,6 +137,10 @@ public final class AssistantService extends Service {
     public void onCreate() {
         super.onCreate();
         settings = new SettingsStore(this);
+        if (!settings.assistantEnabled()) {
+            stopSelf();
+            return;
+        }
         library = new UserLibrary(this);
         car = new CarAdapter(this);
         sessionAudio = new SessionAudio(this);
@@ -207,7 +225,9 @@ public final class AssistantService extends Service {
             AssistantState.noteStopped();
             VoiceWidgetProvider.refresh(this);
         }
-        speaker.stop();
+        if (speaker != null) {
+            speaker.stop();
+        }
         if (promptOnStop) {
             BootReceiver.prompt(this);
         }
@@ -779,7 +799,7 @@ public final class AssistantService extends Service {
             }
         }
         settings.setLastResult(reply);
-        boolean spoken = settings.ttsEnabled() && speaker.available()
+        boolean spoken = settings.ttsEnabled()
                 && speaker.speakAndWait(reply, () -> !running || toggle.cancelled());
         if (!spoken && running && !toggle.cancelled()) {
             showReplyNotification(reply);
