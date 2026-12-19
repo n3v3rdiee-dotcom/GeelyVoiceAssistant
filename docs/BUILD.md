@@ -75,7 +75,9 @@ adb shell cmd notification allow_listener com.geely.voiceassistant/com.geely.voi
 adb shell am start -n com.geely.voiceassistant/.MicAsrDiagnosticActivity --ez wav true
 ```
 
-Эта проверка подаёт WAV `diag/privet-dzhilli.wav` и `diag/kakaya-temperatura.wav` прямо в sherpa-onnx, без `AudioRecord`. Клипы синтезированы голосом Milena и не взяты из Jarvis. На `emulator-5554` обе фразы дошли до модели, decode, endpoint и итогового текста: «привет джилли» и «какая температура».
+Эта проверка подаёт WAV прямо в sherpa-onnx, без `AudioRecord`. Клипы синтезированы голосом Milena и не взяты из Jarvis. На `emulator-5554` до модели, decode, endpoint и итогового текста дошли «привет джилли», «какая температура», «включи кондиционер», «выключи кондиционер», «увеличь громкость» и «открой навигацию». Вторая фраза после `resetUtterance` тоже распознаётся.
+
+Живой микрофон эмулятора на этой загрузке отдаёт тон около 220 Гц с пиком 32768. Сэмплы доходят до движка, endpoint и итог бывают, текст пустой. Тот же дамп, поданный в sherpa без `AudioRecord`, тоже даёт пустой текст. WAV с той же моделью распознаётся. Фраза активации с живого микрофона эмулятора этим не доказана.
 
 ## Что на эмуляторе не закрывается
 

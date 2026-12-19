@@ -23,6 +23,8 @@ public final class MicCapture {
     private boolean failed;
     private String failure = "";
     private MicLevel lastLevel = new MicLevel(0, 0, true);
+    private PcmStats lastStats = new PcmStats(0, 0, 0, 0, 0);
+    private final PcmRing ring = new PcmRing(16000 * 3);
 
     public boolean open(boolean noise, boolean echo) {
         if (recording()) {
@@ -110,6 +112,8 @@ public final class MicCapture {
             return AudioRecord.ERROR_INVALID_OPERATION;
         }
         lastLevel = MicLevel.of(buffer, read);
+        lastStats = PcmStats.of(buffer, read);
+        ring.add(buffer, read);
         if (lastLevel.zero) {
             zeroBuffers++;
         }
@@ -171,11 +175,24 @@ public final class MicCapture {
         return lastLevel.peak;
     }
 
+    public PcmStats stats() {
+        return lastStats;
+    }
+
+    public short[] recentPcm() {
+        return ring.copy();
+    }
+
     public String diagnostic(String partial, boolean wakeMatch) {
         return "recordingState=" + lastRecordingState
                 + " read=" + lastRead
                 + " rms=" + lastLevel.rms
                 + " peak=" + lastLevel.peak
+                + " min=" + lastStats.min
+                + " max=" + lastStats.max
+                + " mean=" + lastStats.mean
+                + " clipped=" + lastStats.clipped
+                + " zeroCross=" + lastStats.zeroCross
                 + " zeroBuffers=" + zeroBuffers
                 + " partial=" + (partial == null ? "" : partial)
                 + " wakeMatch=" + wakeMatch;

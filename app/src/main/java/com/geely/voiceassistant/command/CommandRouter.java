@@ -88,13 +88,21 @@ public final class CommandRouter {
     }
 
     public String executeChain(String utterance) {
+        return execute(utterance).reply;
+    }
+
+    public ChainOutcome execute(String utterance) {
         List<String> commands = PhraseSplit.split(utterance);
         if (commands.isEmpty()) {
-            return "Ничего не услышал";
+            return new ChainOutcome("Ничего не услышал", false);
         }
         StringBuilder spoken = new StringBuilder();
+        boolean recognized = false;
         for (int i = 0; i < commands.size(); i++) {
             CommandResult result = route(commands.get(i), false);
+            if (result.handled && !"Команда не распознана".equals(result.speech)) {
+                recognized = true;
+            }
             String piece = settings.shortReplies() ? result.shortSpeech : result.speech;
             if (spoken.length() > 0) {
                 spoken.append(". ");
@@ -112,7 +120,17 @@ public final class CommandRouter {
                 }
             }
         }
-        return spoken.toString();
+        return new ChainOutcome(spoken.toString(), recognized);
+    }
+
+    public static final class ChainOutcome {
+        public final String reply;
+        public final boolean recognized;
+
+        ChainOutcome(String reply, boolean recognized) {
+            this.reply = reply == null ? "" : reply;
+            this.recognized = recognized;
+        }
     }
 
     private CommandResult disabledOr(CommandResult result, String moduleId) {

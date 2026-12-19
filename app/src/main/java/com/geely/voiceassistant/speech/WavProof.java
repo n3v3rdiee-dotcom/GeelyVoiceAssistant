@@ -24,24 +24,41 @@ public final class WavProof {
     private WavProof() {
     }
 
-    public static PhraseResult[] recognizeSequence(AssetManager assets, String first, String second) throws Exception {
+    public static PhraseResult[] recognizeSequence(AssetManager assets, String... files) throws Exception {
         SpeechEngine engine = EngineFactory.create(assets);
         boolean loaded = engine.start();
         if (!loaded) {
             PhraseResult failed = new PhraseResult(false, false, false, engine.status());
-            return new PhraseResult[] {failed, failed};
+            PhraseResult[] failedAll = new PhraseResult[files.length];
+            for (int i = 0; i < files.length; i++) {
+                failedAll[i] = failed;
+            }
+            return failedAll;
         }
         try {
-            PhraseResult one;
-            PhraseResult two;
-            try (InputStream input = assets.open(first)) {
-                one = feed(engine, WavPcm.read(input).samples, true);
+            PhraseResult[] results = new PhraseResult[files.length];
+            for (int i = 0; i < files.length; i++) {
+                if (i > 0) {
+                    engine.resetUtterance();
+                }
+                try (InputStream input = assets.open(files[i])) {
+                    results[i] = feed(engine, WavPcm.read(input).samples, true);
+                }
             }
-            engine.resetUtterance();
-            try (InputStream input = assets.open(second)) {
-                two = feed(engine, WavPcm.read(input).samples, true);
-            }
-            return new PhraseResult[] {one, two};
+            return results;
+        } finally {
+            engine.stop();
+        }
+    }
+
+    public static PhraseResult recognizeSamples(AssetManager assets, short[] samples) {
+        SpeechEngine engine = EngineFactory.create(assets);
+        boolean loaded = engine.start();
+        if (!loaded) {
+            return new PhraseResult(false, false, false, engine.status());
+        }
+        try {
+            return feed(engine, samples == null ? new short[0] : samples, true);
         } finally {
             engine.stop();
         }
@@ -66,7 +83,7 @@ public final class WavProof {
             offset += count;
         }
         short[] silence = new short[1600];
-        for (int i = 0; i < 20 && !endpoint; i++) {
+        for (int i = 0; i < 40 && !endpoint; i++) {
             engine.accept(silence, silence.length);
             partial = engine.partial();
             if (engine.endpoint()) {
