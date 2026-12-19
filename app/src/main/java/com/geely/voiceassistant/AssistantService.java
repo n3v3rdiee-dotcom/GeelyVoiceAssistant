@@ -498,7 +498,11 @@ public final class AssistantService extends Service {
                 .setAutoCancel(true)
                 .build();
         manager.notify(8, posted);
-        Log.i(TAG, "reply notification: " + reply);
+        if (SpeechLog.includeText(BuildConfig.DEBUG)) {
+            Log.i(TAG, "reply notification: " + reply);
+        } else {
+            Log.i(TAG, "reply notification posted");
+        }
     }
 
     private Notification notification(String text) {
