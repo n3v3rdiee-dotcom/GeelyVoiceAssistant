@@ -123,6 +123,15 @@ public final class SettingsStore {
         prefs.edit().putInt("audio_channel", channel == 3 ? 3 : 1).apply();
     }
 
+    /** Percent of the current floating «Слушаю» size. 100 keeps that size. */
+    public int islandScalePercent() {
+        return clamp(prefs.getInt("island_scale_percent", 100), 100, 200);
+    }
+
+    public void setIslandScalePercent(int value) {
+        prefs.edit().putInt("island_scale_percent", clamp(value, 100, 200)).apply();
+    }
+
     public boolean shortReplies() {
         return prefs.getBoolean("short_replies", false);
     }

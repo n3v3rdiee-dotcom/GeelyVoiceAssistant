@@ -86,4 +86,16 @@ public class BackupCodecTest {
         root.put("settings", new JSONObject().put("audio_channel", "music"));
         Assert.assertFalse(BackupCodec.valid(root));
     }
+
+    @Test
+    public void islandScaleIsAnIntegerSetting() throws Exception {
+        JSONObject root = new JSONObject();
+        root.put("format", BackupCodec.FORMAT);
+        root.put("version", BackupCodec.VERSION);
+        root.put("settings", new JSONObject().put("island_scale_percent", 150));
+        Assert.assertTrue(BackupCodec.valid(root));
+        Assert.assertTrue(BackupCodec.allowedKey("island_scale_percent"));
+        root.put("settings", new JSONObject().put("island_scale_percent", "large"));
+        Assert.assertFalse(BackupCodec.valid(root));
+    }
 }

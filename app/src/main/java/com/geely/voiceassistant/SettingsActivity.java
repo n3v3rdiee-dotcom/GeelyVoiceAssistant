@@ -301,6 +301,10 @@ public final class SettingsActivity extends Activity {
         LinearLayout page = page("Оформление");
         card(page, "Экраны",
                 "Экраны графитовые, под портрет 1440×1920, с нижним отступом под климатическую панель. Светлой темы нет. Карточка виджета берёт тему у Atlas Launcher. Размер текста карточки задаётся при добавлении виджета.");
+        LinearLayout cloud = card(page, "Облако «Слушаю»",
+                "Размер плавающего облака, когда карточка виджета не на экране. 100 — текущий размер.");
+        cloud.addView(seek("Размер облака, %", settings.islandScalePercent(), 100, 200,
+                settings::setIslandScalePercent));
     }
 
     private void showBackup() {

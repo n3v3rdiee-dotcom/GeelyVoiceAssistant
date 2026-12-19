@@ -52,6 +52,10 @@ public final class Graphite {
     }
 
     public static TextView text(Context context, String value, int sp, int color, boolean bold) {
+        return text(context, value, (float) sp, color, bold);
+    }
+
+    public static TextView text(Context context, String value, float sp, int color, boolean bold) {
         TextView view = new TextView(context);
         view.setText(value);
         view.setTextColor(color);

@@ -25,6 +25,7 @@ public final class BackupCodec {
             "tts_enabled",
             "short_replies",
             "audio_channel",
+            "island_scale_percent",
             "other_audio_mode",
             "earcons_enabled",
             "autostart",
@@ -86,7 +87,8 @@ public final class BackupCodec {
             } else if (key.equals("listen_timeout_ms") || key.equals("result_delay_ms")
                     || key.equals("command_gap_ms")
                     || key.equals("phonebook_profile")
-                    || key.equals("audio_channel")) {
+                    || key.equals("audio_channel")
+                    || key.equals("island_scale_percent")) {
                 if (!(value instanceof Integer)) {
                     return false;
                 }

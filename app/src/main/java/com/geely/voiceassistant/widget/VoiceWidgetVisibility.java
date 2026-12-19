@@ -236,48 +236,49 @@ public final class VoiceWidgetVisibility {
                 && (underClass == null || underClass.contains("HomeActivity"));
     }
 
+    /**
+     * Atlas exposes the card in the launcher tree, but the platform text and id
+     * searches do not enter that app-widget host. Walk the children instead.
+     */
     private static boolean containsVisibleWidget(AccessibilityNodeInfo root) {
-        return visibleNode(root, WIDGET_ROOT_ID)
-                || visibleNode(root, WIDGET_TITLE_ID)
-                || visibleText(root, WIDGET_TITLE);
+        return visibleWidgetNode(root);
     }
 
-    private static boolean visibleText(AccessibilityNodeInfo root, String text) {
-        List<AccessibilityNodeInfo> nodes = root.findAccessibilityNodeInfosByText(text);
-        if (nodes == null || nodes.isEmpty()) {
+    private static boolean visibleWidgetNode(AccessibilityNodeInfo node) {
+        if (node == null) {
             return false;
         }
-        boolean visible = false;
-        for (int i = 0; i < nodes.size(); i++) {
-            AccessibilityNodeInfo node = nodes.get(i);
-            if (node == null) {
-                continue;
-            }
-            if (!visible && onScreen(node)) {
-                visible = true;
-            }
-            node.recycle();
+        if (matchesWidget(node) && onScreen(node)) {
+            return true;
         }
-        return visible;
+        for (int i = 0; i < node.getChildCount(); i++) {
+            AccessibilityNodeInfo child = null;
+            try {
+                child = node.getChild(i);
+                if (visibleWidgetNode(child)) {
+                    return true;
+                }
+            } catch (Exception ignored) {
+            } finally {
+                if (child != null) {
+                    child.recycle();
+                }
+            }
+        }
+        return false;
     }
 
-    private static boolean visibleNode(AccessibilityNodeInfo root, String viewId) {
-        List<AccessibilityNodeInfo> nodes = root.findAccessibilityNodeInfosByViewId(viewId);
-        if (nodes == null || nodes.isEmpty()) {
-            return false;
+    private static boolean matchesWidget(AccessibilityNodeInfo node) {
+        String id = node.getViewIdResourceName();
+        if (WIDGET_ROOT_ID.equals(id) || WIDGET_TITLE_ID.equals(id)) {
+            return true;
         }
-        boolean visible = false;
-        for (int i = 0; i < nodes.size(); i++) {
-            AccessibilityNodeInfo node = nodes.get(i);
-            if (node == null) {
-                continue;
-            }
-            if (!visible && onScreen(node)) {
-                visible = true;
-            }
-            node.recycle();
+        CharSequence text = node.getText();
+        if (text != null && WIDGET_TITLE.contentEquals(text)) {
+            return true;
         }
-        return visible;
+        CharSequence description = node.getContentDescription();
+        return description != null && WIDGET_TITLE.contentEquals(description);
     }
 
     private static boolean onScreen(AccessibilityNodeInfo node) {

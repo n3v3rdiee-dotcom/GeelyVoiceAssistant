@@ -17,6 +17,7 @@ import android.view.Window;
 import android.view.WindowManager;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import com.geely.voiceassistant.store.SettingsStore;
 import com.geely.voiceassistant.ui.Graphite;
 import com.geely.voiceassistant.widget.VoiceWidgetProvider;
 
@@ -124,6 +125,7 @@ public final class ListeningActivity extends Activity {
     }
 
     private View island() {
+        int scale = new SettingsStore(this).islandScalePercent();
         LinearLayout root = new LinearLayout(this);
         root.setGravity(Gravity.CENTER);
         root.setBackgroundColor(Color.TRANSPARENT);
@@ -135,10 +137,10 @@ public final class ListeningActivity extends Activity {
         pill.setGravity(Gravity.CENTER_VERTICAL);
         GradientDrawable background = new GradientDrawable();
         background.setColor(0xFF262626);
-        background.setCornerRadius(Graphite.dp(this, 22));
+        background.setCornerRadius(scaledDp(22, scale));
         pill.setBackground(background);
-        int padH = Graphite.dp(this, 14);
-        int padV = Graphite.dp(this, 10);
+        int padH = scaledDp(14, scale);
+        int padV = scaledDp(10, scale);
         pill.setPadding(padH, padV, padH, padV);
 
         View dot = new View(this);
@@ -146,13 +148,17 @@ public final class ListeningActivity extends Activity {
         mark.setShape(GradientDrawable.OVAL);
         mark.setColor(0xFF3DDC84);
         dot.setBackground(mark);
-        int size = Graphite.dp(this, 12);
+        int size = scaledDp(12, scale);
         LinearLayout.LayoutParams dotParams = new LinearLayout.LayoutParams(size, size);
-        dotParams.setMarginEnd(Graphite.dp(this, 8));
+        dotParams.setMarginEnd(scaledDp(8, scale));
         pill.addView(dot, dotParams);
-        pill.addView(Graphite.text(this, getString(R.string.listening), 16, Graphite.TEXT, true));
+        pill.addView(Graphite.text(this, getString(R.string.listening), 16f * scale / 100f, Graphite.TEXT, true));
         root.addView(pill);
         return root;
+    }
+
+    private int scaledDp(int value, int scalePercent) {
+        return Math.max(1, Math.round(Graphite.dp(this, value) * scalePercent / 100f));
     }
 
     private void startListen() {
