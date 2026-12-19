@@ -319,7 +319,7 @@ public final class MainActivity extends Activity {
         try {
             return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
         } catch (Exception error) {
-            return "0.1-beta";
+            return BuildConfig.VERSION_NAME;
         }
     }
 

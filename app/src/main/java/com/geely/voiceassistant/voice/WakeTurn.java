@@ -10,6 +10,17 @@ public final class WakeTurn {
         this.suffix = suffix == null ? "" : suffix;
     }
 
+    public enum Decision { WAIT, PREVIEW, CANCEL, LISTEN, COMMAND }
+
+    /** Partial text may start feedback, but only a confirmed endpoint can dispatch a command. */
+    public Decision decide(boolean endpoint, boolean previewing) {
+        if (!endpoint) {
+            return matched && !previewing ? Decision.PREVIEW : Decision.WAIT;
+        }
+        if (!matched) return previewing ? Decision.CANCEL : Decision.WAIT;
+        return suffix.isEmpty() ? Decision.LISTEN : Decision.COMMAND;
+    }
+
     public static WakeTurn of(String heard, String wakePhrase) {
         String wakeNorm = PhraseSplit.normalize(wakePhrase);
         String heardNorm = WakeName.canonicalize(PhraseSplit.normalize(heard), wakeNorm);

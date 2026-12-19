@@ -40,4 +40,29 @@ public class WakeTurnTest {
         Assert.assertFalse(WakeTurn.of("привет", "привет джилли").matched);
         Assert.assertFalse(WakeTurn.of("привет джиллинг", "привет джилли").matched);
     }
+
+    @Test public void wakeFeedbackStartsOnceBeforeTheEndpoint() {
+        WakeTurn turn = WakeTurn.of("привет джилли", "привет джилли");
+        Assert.assertEquals(WakeTurn.Decision.PREVIEW, turn.decide(false, false));
+        Assert.assertEquals(WakeTurn.Decision.WAIT, turn.decide(false, true));
+        Assert.assertEquals(WakeTurn.Decision.LISTEN, turn.decide(true, true));
+    }
+
+    @Test public void partialCommandsCannotExecute() {
+        WakeTurn turn = WakeTurn.of("привет джилли выключи климат", "привет джилли");
+        Assert.assertEquals(WakeTurn.Decision.PREVIEW, turn.decide(false, false));
+        Assert.assertEquals(WakeTurn.Decision.WAIT, turn.decide(false, true));
+        Assert.assertEquals(WakeTurn.Decision.COMMAND, turn.decide(true, true));
+        Assert.assertEquals(WakeTurn.Decision.COMMAND, turn.decide(true, false));
+        Assert.assertEquals("выключи климат", turn.suffix);
+    }
+
+    @Test public void revokedMatchCancelsWithoutDispatching() {
+        for (String heard : new String[]{"", "привет", "выключи климат"}) {
+            WakeTurn turn = WakeTurn.of(heard, "привет джилли");
+            Assert.assertEquals(WakeTurn.Decision.WAIT, turn.decide(false, true));
+            Assert.assertEquals(WakeTurn.Decision.CANCEL, turn.decide(true, true));
+            Assert.assertEquals(WakeTurn.Decision.WAIT, turn.decide(true, false));
+        }
+    }
 }

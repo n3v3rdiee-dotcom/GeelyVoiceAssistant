@@ -80,6 +80,7 @@ public final class AssistantService extends Service {
 
     private volatile boolean debugSession;
     private long sessionDeadline;
+    private boolean wakePreview;
     private String sessionHeard = "";
     private String lastWakeHeard = "";
     private String lastPublished = "";
@@ -459,6 +460,11 @@ public final class AssistantService extends Service {
         }
         AssistantState.noteRecording(mic.recording());
         publishStatus();
+        if (wakePreview && (SystemClock.elapsedRealtime() >= sessionDeadline
+                || !settings.wakeEnabled() || pausedWake())) {
+            endSession();
+            return nextDiagnostic;
+        }
         if (read == 0) {
             if (session && SystemClock.elapsedRealtime() >= sessionDeadline) {
                 finishWithText("", true);
@@ -470,20 +476,17 @@ public final class AssistantService extends Service {
         boolean wakeMatch = false;
         boolean endpoint = false;
         if (engine != null && engine.ready()) {
-            if (session) {
+            if (session && !wakePreview) {
                 if (!debugSession) {
                     followSession(buffer, read);
                 }
-            } else if (settings.wakeEnabled() && !pausedWake()) {
+            } else if (wakePreview || (settings.wakeEnabled() && !pausedWake())) {
                 if (wakeInput.accept(engine, buffer, read)) {
                     heard = engine.partial();
                     endpoint = engine.endpoint();
                     VoiceChain.noteDecode(heard, endpoint);
                     if (endpoint) {
-                        String finished = engine.finishUtterance();
-                        if (finished != null && !finished.trim().isEmpty()) {
-                            heard = finished;
-                        }
+                        heard = engine.finishUtterance();
                         VoiceChain.noteFinal(heard);
                     }
                     if (heard != null && !heard.trim().isEmpty() && !heard.equals(lastWakeHeard)) {
@@ -495,15 +498,11 @@ public final class AssistantService extends Service {
                     WakeTurn turn = WakeTurn.of(heard, settings.wakePhrase());
                     wakeMatch = turn.matched;
                     VoiceChain.noteWake(wakeMatch);
-                    // A partial wake match can already contain audio from the next verb.
-                    // Resetting the stream here would lose "выключи" in a single utterance.
                     if (endpoint) {
                         wakeInput.finish(wakeMatch);
                         lastWakeHeard = "";
-                        if (wakeMatch) {
-                            takeWake(turn);
-                        }
                     }
+                    handleWake(turn, endpoint);
                 }
             } else if (wakeInput.hasAudio()) {
                 discardInterruptedWake();
@@ -564,11 +563,29 @@ public final class AssistantService extends Service {
         lastWakeHeard = "";
     }
 
-    private void takeWake(WakeTurn turn) {
-        String suffix = turn.suffix;
-        beginSession("wake");
-        if (!suffix.isEmpty()) {
-            finishWithText(suffix, false);
+    private void handleWake(WakeTurn turn, boolean endpoint) {
+        switch (turn.decide(endpoint, wakePreview)) {
+            case PREVIEW:
+                // Keep the original stream: it may already contain the first command verb.
+                beginSession("wake", true);
+                break;
+            case CANCEL:
+                endSession();
+                break;
+            case LISTEN:
+            case COMMAND:
+                if (wakePreview) {
+                    wakePreview = false;
+                    sessionDeadline = SystemClock.elapsedRealtime() + settings.listenTimeoutMs();
+                } else {
+                    beginSession("wake");
+                }
+                if (!turn.suffix.isEmpty()) {
+                    finishWithText(turn.suffix, false);
+                }
+                break;
+            case WAIT:
+                break;
         }
     }
 
@@ -707,10 +724,15 @@ public final class AssistantService extends Service {
     }
 
     private void beginSession(String source) {
+        beginSession(source, false);
+    }
+
+    private void beginSession(String source, boolean preview) {
         if (!running || !toggle.begin("button".equals(source))) {
             return;
         }
-        clearWakeTail();
+        wakePreview = preview;
+        if (!preview) clearWakeTail();
         session = true;
         sessionLive = true;
         debugSession = "debug".equals(source);
@@ -723,8 +745,11 @@ public final class AssistantService extends Service {
             publishStatus();
             enterForeground(getString(R.string.notification_listen));
             main.post(this::showIslandIfNeeded);
-            if (engine != null) {
+            if (!preview && engine != null) {
                 engine.resetUtterance();
+            }
+            if (BuildConfig.DEBUG && "wake".equals(source)) {
+                Log.i(TAG, "wake feedback ready preview=" + preview);
             }
             if (!debugSession) {
                 new Thread(() -> Earcons.playStart(settings.earconsEnabled()), "gva-earcon").start();
@@ -804,6 +829,8 @@ public final class AssistantService extends Service {
     private void endSession() {
         try {
             toggle.end();
+            if (wakePreview) clearWakeTail();
+            wakePreview = false;
             session = false;
             sessionLive = false;
             debugSession = false;
