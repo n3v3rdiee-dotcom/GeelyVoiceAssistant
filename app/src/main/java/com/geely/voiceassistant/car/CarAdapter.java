@@ -122,10 +122,10 @@ public final class CarAdapter {
         functions = null;
         sensors = null;
         try {
-            Class<?> carClass = Class.forName("com.ecarx.xui.adaptapi.car.Car");
-            Class<?> carInterface = Class.forName("com.ecarx.xui.adaptapi.car.ICar");
-            Class<?> function = Class.forName("com.ecarx.xui.adaptapi.car.base.ICarFunction");
-            Class<?> sensor = Class.forName("com.ecarx.xui.adaptapi.car.sensor.ISensor");
+            Class<?> carClass = EcarxDebugClasses.load(context, "com.ecarx.xui.adaptapi.car.Car");
+            Class<?> carInterface = EcarxDebugClasses.load(context, "com.ecarx.xui.adaptapi.car.ICar");
+            Class<?> function = EcarxDebugClasses.load(context, "com.ecarx.xui.adaptapi.car.base.ICarFunction");
+            Class<?> sensor = EcarxDebugClasses.load(context, "com.ecarx.xui.adaptapi.car.sensor.ISensor");
             Object car = carClass.getMethod("create", Context.class).invoke(null, context);
             if (car == null) {
                 return;
