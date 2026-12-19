@@ -15,8 +15,10 @@ import android.os.Looper;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.ArrayAdapter;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.Spinner;
 import android.widget.Switch;
 import android.widget.TextView;
 import com.geely.voiceassistant.car.CarAdapter;
@@ -40,6 +42,8 @@ public final class MainActivity extends Activity {
     private TextView status;
     private TextView result;
     private LinearLayout modules;
+    private Spinner carModel;
+    private boolean bindingCarModel;
 
     @Override
     protected void attachBaseContext(Context base) {
@@ -65,6 +69,27 @@ public final class MainActivity extends Activity {
         result.setPadding(0, dp(6), 0, 0);
         session.addView(result);
         session.addView(accentButton("Говорить", v -> startListen()), top(12));
+
+        LinearLayout car = card(page, "Модель автомобиля",
+                "Команды климата и кузова идут по выбранной модели.");
+        carModel = new Spinner(this);
+        carModel.setAdapter(carModelAdapter());
+        carModel.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(android.widget.AdapterView<?> parent, View view, int position, long id) {
+                if (view instanceof TextView) {
+                    ((TextView) view).setTextColor(Graphite.TEXT);
+                }
+                if (bindingCarModel) {
+                    return;
+                }
+                settings.setCarModel(carModelId(position));
+            }
+
+            @Override public void onNothingSelected(android.widget.AdapterView<?> parent) { }
+        });
+        car.addView(carModel, top(4));
+        bindCarModel();
 
         LinearLayout app = group(page, "Приложение");
         app.addView(menuRow("Настройки", "Слушание, ответ, служба и копия",
@@ -92,6 +117,7 @@ public final class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         refresh();
+        bindCarModel();
         startServiceSafe();
         main.removeCallbacks(refreshStatus);
         main.postDelayed(refreshStatus, 400);
@@ -142,6 +168,67 @@ public final class MainActivity extends Activity {
         }
         card.addView(menuRow("Настройки модуля", "Открыть параметры этого модуля", () -> openModule(id)));
         return card;
+    }
+
+    private void bindCarModel() {
+        if (carModel == null) {
+            return;
+        }
+        bindingCarModel = true;
+        carModel.setSelection(carModelPosition(settings.carModel()));
+        carModel.post(() -> bindingCarModel = false);
+    }
+
+    private ArrayAdapter<String> carModelAdapter() {
+        return new ArrayAdapter<String>(this, android.R.layout.simple_spinner_item,
+                new String[] {"Geely Atlas", "Geely Preface", "Geely Monjaro", "Другая модель"}) {
+            @Override
+            public View getView(int position, View convertView, ViewGroup parent) {
+                return tint(super.getView(position, convertView, parent));
+            }
+
+            @Override
+            public View getDropDownView(int position, View convertView, ViewGroup parent) {
+                return tint(super.getDropDownView(position, convertView, parent));
+            }
+
+            private View tint(View view) {
+                if (view instanceof TextView) {
+                    TextView text = (TextView) view;
+                    text.setTextColor(Graphite.TEXT);
+                    text.setTextSize(16);
+                    text.setPadding(dp(8), dp(10), dp(8), dp(10));
+                }
+                view.setBackgroundColor(Graphite.RAISED);
+                return view;
+            }
+        };
+    }
+
+    private static int carModelPosition(String model) {
+        if ("preface".equals(model)) {
+            return 1;
+        }
+        if ("monjaro".equals(model)) {
+            return 2;
+        }
+        if ("other".equals(model)) {
+            return 3;
+        }
+        return 0;
+    }
+
+    private static String carModelId(int position) {
+        if (position == 1) {
+            return "preface";
+        }
+        if (position == 2) {
+            return "monjaro";
+        }
+        if (position == 3) {
+            return "other";
+        }
+        return "atlas";
     }
 
     private void openModule(String id) {

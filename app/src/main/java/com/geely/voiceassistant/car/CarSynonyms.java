@@ -37,9 +37,21 @@ final class CarSynonyms {
         if (text.equals("климат вручную") || text.equals("ручной режим")) {
             return "выключи климат авто";
         }
-        if (text.startsWith("климат ") && text.length() > 7 && text.substring(7).matches("\\d+")) {
-            return "температура " + text.substring(7);
+        if (text.startsWith("климат ") && text.length() > 7) {
+            String rest = text.substring(7);
+            if (rest.matches("\\d+") || spokenClimate(rest)) {
+                return "температура " + rest;
+            }
         }
         return text;
+    }
+
+    private static boolean spokenClimate(String rest) {
+        return rest.equals("шестнадцать") || rest.equals("семнадцать") || rest.equals("восемнадцать")
+                || rest.equals("девятнадцать") || rest.equals("двадцать")
+                || rest.equals("двадцать один") || rest.equals("двадцать два")
+                || rest.equals("двадцать три") || rest.equals("двадцать четыре")
+                || rest.equals("двадцать пять") || rest.equals("двадцать шесть")
+                || rest.equals("двадцать семь") || rest.equals("двадцать восемь");
     }
 }

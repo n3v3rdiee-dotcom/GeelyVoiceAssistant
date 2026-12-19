@@ -57,12 +57,12 @@ public final class CarModule implements CommandModule {
     }
 
     private boolean blocked(CarCatalog.Action action) {
-        return CarCatalog.hiddenOnModel(action.family, settings.carModel())
+        return CarCatalog.unavailableOnModel(action, settings.effectiveCarModel())
                 || settings.functionDisabled(action.family);
     }
 
     private CommandResult blockedResult(CarCatalog.Action action) {
-        if (CarCatalog.hiddenOnModel(action.family, settings.carModel())) {
+        if (CarCatalog.unavailableOnModel(action, settings.effectiveCarModel())) {
             return CommandResult.fail("Эта функция недоступна на выбранной модели");
         }
         return CommandResult.fail("Эта функция автомобиля отключена");

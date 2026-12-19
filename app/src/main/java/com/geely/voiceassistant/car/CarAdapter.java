@@ -3,6 +3,7 @@ package com.geely.voiceassistant.car;
 import android.content.Context;
 import android.os.SystemClock;
 import android.util.Log;
+import com.geely.voiceassistant.store.SettingsStore;
 import java.lang.reflect.Method;
 
 /**
@@ -24,6 +25,7 @@ public final class CarAdapter {
     }
 
     private final Context context;
+    private final SettingsStore settings;
     private Object functions;
     private Object sensors;
     private Method getInt;
@@ -31,14 +33,19 @@ public final class CarAdapter {
     private Method setInt;
     private Method setZonedInt;
     private Method getFloat;
+    private Method getZonedFloat;
     private Method setFloat;
+    private Method setZonedFloat;
     private Method getSensor;
+    private Method getSensorEvent;
+    private int monjaroLastAmbienceColor;
     private boolean probed;
     private boolean available;
     private final ProbeRetry probeRetry = new ProbeRetry();
 
     public CarAdapter(Context context) {
         this.context = context.getApplicationContext();
+        this.settings = new SettingsStore(this.context);
     }
 
     public synchronized boolean available() {
@@ -50,9 +57,9 @@ public final class CarAdapter {
         if (!available()) {
             return new Outcome(false, UNAVAILABLE);
         }
-        Float cabin = readFloat(CarIds.TEMP, CarIds.ZONE_DRIVER);
-        Float fuel = readSensor(CarIds.SENSOR_FUEL);
-        Float range = readSensor(CarIds.SENSOR_RANGE);
+        Float cabin = readCabinSensor();
+        Float fuel = readFuel();
+        Float range = readRange();
         if (cabin == null && fuel == null && range == null) {
             return new Outcome(false, UNAVAILABLE);
         }
@@ -92,6 +99,9 @@ public final class CarAdapter {
             if (action.kind == CarCatalog.Kind.WINDOWS) {
                 return readWindows();
             }
+            if (action.adjust != 0) {
+                return stepCabinTemp(action.adjust);
+            }
             if (!writeOne(action)) {
                 return new Outcome(false, UNAVAILABLE);
             }
@@ -118,6 +128,10 @@ public final class CarAdapter {
         Float ignition = readSensor(CarIds.SENSOR_IGNITION);
         if (ignition == null || ignition < 1f) {
             return false;
+        }
+        Integer event = readSensorEvent(CarIds.SENSOR_PASSENGER_SEAT);
+        if (event != null && event == CarIds.SENSOR_PASSENGER_OCCUPIED) {
+            return true;
         }
         Float seat = readSensor(CarIds.SENSOR_PASSENGER_SEAT);
         return seat != null && seat >= 1f;
@@ -153,7 +167,19 @@ public final class CarAdapter {
             setZonedInt = function.getMethod("setFunctionValue", int.class, int.class, int.class);
             getFloat = function.getMethod("getCustomizeFunctionValue", int.class);
             setFloat = function.getMethod("setCustomizeFunctionValue", int.class, float.class);
+            try {
+                getZonedFloat = function.getMethod("getCustomizeFunctionValue", int.class, int.class);
+                setZonedFloat = function.getMethod("setCustomizeFunctionValue", int.class, int.class, float.class);
+            } catch (Throwable ignored) {
+                getZonedFloat = null;
+                setZonedFloat = null;
+            }
             getSensor = sensor.getMethod("getSensorLatestValue", int.class);
+            try {
+                getSensorEvent = sensor.getMethod("getSensorEvent", int.class);
+            } catch (Throwable ignored) {
+                getSensorEvent = null;
+            }
             available = functions != null;
             if (available) {
                 probeRetry.ok();
@@ -177,12 +203,13 @@ public final class CarAdapter {
 
     private Outcome readWindows() {
         int[] zones = {
-                CarIds.ZONE_DRIVER, CarIds.ZONE_PASSENGER, CarIds.ZONE_REAR_LEFT, CarIds.ZONE_REAR_RIGHT
+                CarIds.WINDOW_ROW_1_LEFT, CarIds.WINDOW_ROW_1_RIGHT,
+                CarIds.WINDOW_ROW_2_LEFT, CarIds.WINDOW_ROW_2_RIGHT
         };
         String[] names = {"водителя", "пассажира", "заднее левое", "заднее правое"};
         StringBuilder text = new StringBuilder();
         for (int i = 0; i < zones.length; i++) {
-            Integer value = readInt(CarIds.WINDOW_POS, zones[i]);
+            Integer value = readWindow(zones[i]);
             if (value == null) {
                 return new Outcome(false, UNAVAILABLE);
             }
@@ -195,10 +222,119 @@ public final class CarAdapter {
     }
 
     private boolean writeOne(CarCatalog.Action action) {
+        String model = settings.effectiveCarModel();
+        if (action.property == CarIds.TEMP && action.floatValue) {
+            return writeTemperature(action.floatTarget);
+        }
+        if (action.property == CarIds.FAN_SPEED) {
+            return writeFan(model, action.intTarget);
+        }
+        if (action.property == CarIds.BRIGHTNESS) {
+            return writeBrightness(action.floatTarget);
+        }
+        if (action.property == CarIds.WINDSHIELD_HEAT_ATLAS
+                || action.property == CarIds.WINDSHIELD_HEAT_PREFACE
+                || action.property == CarIds.WINDSHIELD_HEAT_MONJARO) {
+            return writeWindshield(action.property, action.intTarget);
+        }
+        if (action.property == CarIds.AMBIENCE_MONJARO) {
+            return writeMonjaroAmbience(action.intTarget != 0);
+        }
+        if (action.property == CarIds.READING_LIGHT && action.intTarget == 0
+                && "monjaro".equals(model)) {
+            return true;
+        }
         if (action.floatValue) {
             return writeFloat(action.property, action.area, action.floatTarget);
         }
         return writeInt(action.property, action.area, action.intTarget);
+    }
+
+    private boolean writeTemperature(float value) {
+        if (!writeFloat(CarIds.TEMP, CarIds.ZONE_DRIVER, value)) {
+            return false;
+        }
+        sleepQuiet(80);
+        return writeFloat(CarIds.TEMP, CarIds.ZONE_PASSENGER, value);
+    }
+
+    private boolean writeFan(String model, int value) {
+        if ("monjaro".equals(model)) {
+            return writeInt(CarIds.FAN_SPEED, CarIds.ZONE_ROW_1_ALL, value);
+        }
+        boolean driver = writeInt(CarIds.FAN_SPEED, CarIds.ZONE_DRIVER, value);
+        boolean row = writeInt(CarIds.FAN_SPEED, CarIds.ZONE_ROW_1_ALL, value);
+        return driver && row;
+    }
+
+    private boolean writeBrightness(float value) {
+        float clamped = Math.max(0f, Math.min(15f, value));
+        boolean display = writeFloat(CarIds.BRIGHTNESS, CarIds.ZONE_ALL, clamped);
+        sleepQuiet(500);
+        return display && writeFloat(CarIds.BRIGHTNESS_INSTRUMENT, CarIds.ZONE_ALL, clamped);
+    }
+
+    private boolean writeWindshield(int property, int value) {
+        if (writeInt(property, 0, value)) {
+            return true;
+        }
+        return writeInt(property, CarIds.ZONE_DRIVER, value);
+    }
+
+    private boolean writeMonjaroAmbience(boolean on) {
+        int color = on ? monjaroLastAmbienceColor : 0;
+        if (!writeInt(CarIds.AMBIENCE_MONJARO, 0, color)) {
+            return false;
+        }
+        if (on && color != 0) {
+            monjaroLastAmbienceColor = color;
+        }
+        return true;
+    }
+
+    private Integer readWindow(int zone) {
+        Integer current = readInt(CarIds.WINDOW_CURRENT, zone);
+        if (current != null) {
+            return current;
+        }
+        Float position = readFloat(CarIds.WINDOW_POS, zone);
+        return position == null ? null : Math.round(position);
+    }
+
+    private Float readCabinSensor() {
+        Float cabin = readSensor(CarIds.SENSOR_CABIN_TEMP);
+        if (cabin != null && !cabin.isNaN()) {
+            return cabin;
+        }
+        return readSetpoint();
+    }
+
+    private Float readFuel() {
+        Float primary = readSensor(CarIds.SENSOR_FUEL_PRIMARY);
+        if (usablePercent(primary)) {
+            return primary;
+        }
+        return readSensor(CarIds.SENSOR_FUEL);
+    }
+
+    private Float readRange() {
+        Float range = readSensor(CarIds.SENSOR_RANGE);
+        if (range != null && !range.isNaN() && range >= 0f) {
+            return range;
+        }
+        return readSensor(CarIds.SENSOR_RANGE_FALLBACK);
+    }
+
+    private static boolean usablePercent(Float value) {
+        return value != null && !value.isNaN() && value >= 0.1f && value <= 100f;
+    }
+
+    private static void sleepQuiet(long millis) {
+        try {
+            Thread.sleep(millis);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     private Integer readInt(int property, int area) {
@@ -223,9 +359,26 @@ public final class CarAdapter {
         }
     }
 
+    private Outcome stepCabinTemp(int adjust) {
+        Float current = readSetpoint();
+        float base = current == null ? 22f : current;
+        float next = Math.max(16f, Math.min(28f, Math.round(base) + adjust));
+        if (!writeTemperature(next)) {
+            return new Outcome(false, UNAVAILABLE);
+        }
+        return new Outcome(true, "Ставлю температуру " + Math.round(next));
+    }
+
+    private Float readSetpoint() {
+        Float zoned = readFloat(CarIds.TEMP, CarIds.ZONE_DRIVER);
+        return zoned != null ? zoned : readFloat(CarIds.TEMP, 0);
+    }
+
     private boolean writeFloat(int property, int area, float value) {
         try {
-            Object result = setFloat.invoke(functions, property, value);
+            Object result = area != 0 && setZonedFloat != null
+                    ? setZonedFloat.invoke(functions, property, area, value)
+                    : setFloat.invoke(functions, property, value);
             return !(result instanceof Boolean) || (Boolean) result;
         } catch (Throwable error) {
             return false;
@@ -234,7 +387,9 @@ public final class CarAdapter {
 
     private Float readFloat(int property, int area) {
         try {
-            Object value = getFloat.invoke(functions, property);
+            Object value = area != 0 && getZonedFloat != null
+                    ? getZonedFloat.invoke(functions, property, area)
+                    : getFloat.invoke(functions, property);
             return value instanceof Number ? ((Number) value).floatValue() : null;
         } catch (Throwable error) {
             return null;
@@ -245,6 +400,18 @@ public final class CarAdapter {
         try {
             Object value = getSensor.invoke(sensors, sensor);
             return value instanceof Number ? ((Number) value).floatValue() : null;
+        } catch (Throwable error) {
+            return null;
+        }
+    }
+
+    private Integer readSensorEvent(int sensor) {
+        if (getSensorEvent == null) {
+            return null;
+        }
+        try {
+            Object value = getSensorEvent.invoke(sensors, sensor);
+            return value instanceof Number ? ((Number) value).intValue() : null;
         } catch (Throwable error) {
             return null;
         }

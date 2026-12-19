@@ -33,9 +33,15 @@ public final class CarCatalog {
         public final boolean floatValue;
         public final String success;
         public final Action[] then;
+        public final int adjust;
 
         Action(String family, Kind kind, int property, int area, int intTarget, float floatTarget,
                 boolean floatValue, String success, Action[] then) {
+            this(family, kind, property, area, intTarget, floatTarget, floatValue, success, then, 0);
+        }
+
+        Action(String family, Kind kind, int property, int area, int intTarget, float floatTarget,
+                boolean floatValue, String success, Action[] then, int adjust) {
             this.family = family;
             this.kind = kind;
             this.property = property;
@@ -45,6 +51,7 @@ public final class CarCatalog {
             this.floatValue = floatValue;
             this.success = success;
             this.then = then;
+            this.adjust = adjust;
         }
     }
 
@@ -107,8 +114,12 @@ public final class CarCatalog {
                 "кондиционер эконом", "выключи кондиционер эко", "климат авто", "выключи климат авто",
                 "кондиционер максимум", "выключи кондиционер максимум",
                 "рециркуляция", "выключи рециркуляцию", "свежий воздух",
-                "температура 16", "температура 18", "температура 20", "температура 22",
-                "температура 24", "температура 26", "температура 28",
+                "температура 16", "температура 17", "температура 18", "температура 19",
+                "температура 20", "температура 21", "температура 22", "температура 23",
+                "температура 24", "температура 25", "температура 26", "температура 27",
+                "температура 28", "климат 22", "климат 25",
+                "температура двадцать два", "климат двадцать два",
+                "температура двадцать пять", "климат двадцать пять",
                 "сделай теплее", "сделай холоднее", "прибавь температуру", "убавь температуру",
                 "вентилятор 1", "вентилятор 2", "вентилятор 3", "вентилятор 4", "вентилятор 5",
                 "вентилятор 6", "вентилятор 7", "вентилятор 8", "вентилятор 9",
@@ -200,23 +211,22 @@ public final class CarCatalog {
         }
         if (has(text, "максимальный обдув") || has(text, "максимальн обдув")) {
             if (off) {
-                return write("direction", CarIds.DEFROST_FRONT, 0, 0, 0, false, "Максимальный обдув стекла выключен");
+                return write("direction", CarIds.DEFROST_FRONT, CarIds.ZONE_ALL, 0, 0, false,
+                        "Максимальный обдув стекла выключен");
             }
-            return write("direction", CarIds.DEFROST_FRONT, 0, 1, 0, false, "Максимальный обдув стекла");
+            return write("direction", CarIds.DEFROST_FRONT, CarIds.ZONE_ALL, 1, 0, false,
+                    "Максимальный обдув стекла");
         }
-        Integer degrees = numberAfter(text, "температура", "градус");
+        Integer degrees = climateDegrees(text);
         if (degrees != null && degrees >= 16 && degrees <= 28
-                && !has(text, "салон") && !has(text, "бортом")
-                && !(degrees == 22 && (has(text, "температура 22") || has(text, "температура двадцать два")))) {
-            return write("temp", CarIds.TEMP, CarIds.ZONE_DRIVER, 0, degrees, true,
-                    "Ставлю температуру " + degrees);
+                && !has(text, "салон") && !has(text, "бортом")) {
+            return temperature(degrees, "Ставлю температуру " + degrees);
         }
-        if (has(text, "сделай теплее") || has(text, "теплее") || has(text, "прибавь температуру")
-                || has(text, "температура двадцать два") || has(text, "температура 22")) {
-            return write("temp", CarIds.TEMP, CarIds.ZONE_DRIVER, 0, 22f, true, "Ставлю температуру выше");
+        if (has(text, "сделай теплее") || has(text, "теплее") || has(text, "прибавь температуру")) {
+            return stepTemp(1, "Ставлю температуру выше");
         }
         if (has(text, "сделай холоднее") || has(text, "холоднее") || has(text, "убавь температуру")) {
-            return write("temp", CarIds.TEMP, CarIds.ZONE_DRIVER, 0, 20f, true, "Ставлю температуру ниже");
+            return stepTemp(-1, "Ставлю температуру ниже");
         }
         Integer fan = fanLevel(text);
         if (fan != null) {
@@ -236,7 +246,8 @@ public final class CarCatalog {
         }
         if (has(text, "рециркуляц") || has(text, "циркуляц")) {
             if (off || has(text, "свеж")) {
-                return write("climate", CarIds.CIRCULATION, 0, CarIds.CIRCULATION_OUTSIDE, 0, false,
+                int outside = "monjaro".equals(model(settings)) ? 0 : CarIds.CIRCULATION_OUTSIDE;
+                return write("climate", CarIds.CIRCULATION, 0, outside, 0, false,
                         "Приток свежего воздуха");
             }
             return write("climate", CarIds.CIRCULATION, 0, CarIds.CIRCULATION_INNER, 0, false,
@@ -249,10 +260,11 @@ public final class CarCatalog {
             return write("climate", CarIds.ECO, 0, 1, 0, false, "Эко-кондиционер включён");
         }
         if (has(text, "климат авто") || has(text, "авто режим") || has(text, "авторежим")) {
+            int zone = "monjaro".equals(model(settings)) ? CarIds.ZONE_ALL : CarIds.ZONE_DRIVER;
             if (off || has(text, "ручн")) {
-                return write("climate", CarIds.AUTO, CarIds.ZONE_DRIVER, 0, 0, false, "Авто-режим выключен");
+                return write("climate", CarIds.AUTO, zone, 0, 0, false, "Авто-режим выключен");
             }
-            return write("climate", CarIds.AUTO, CarIds.ZONE_DRIVER, 1, 0, false, "Авто-режим включён");
+            return write("climate", CarIds.AUTO, zone, 1, 0, false, "Авто-режим включён");
         }
         if (has(text, "кондиционер максимум") || has(text, "максимальный кондиционер")) {
             return write("climate", CarIds.AC_MAX, 0, off ? 0 : 1, 0, false,
@@ -289,7 +301,7 @@ public final class CarCatalog {
         if (has(text, "разложи зеркала") || has(text, "разложить зеркала")) {
             return write("mirrors", CarIds.FOLD_MIRROR, 0, 0, 0, false, "Раскладываю зеркала");
         }
-        Action body = windows(text);
+        Action body = windows(text, settings);
         if (body != null) {
             return body;
         }
@@ -301,13 +313,19 @@ public final class CarCatalog {
         }
         if (wiperPhrase(text)) {
             boolean rear = has(text, "задн");
-            int zone = rear ? CarIds.ZONE_PASSENGER : 0;
-            if (off || has(text, "опусти") || has(text, "верни") || has(text, "вернуть")) {
-                return write("wipers", CarIds.WIPER_SERVICE, zone, 0, 0, false,
-                        rear ? "Сервисный режим задней щётки выключен" : "Сервисный режим щёток выключен");
+            boolean turningOff = off || has(text, "опусти") || has(text, "верни") || has(text, "вернуть");
+            int value = turningOff ? 0 : 1;
+            if (rear) {
+                return write("wipers", CarIds.WIPER_SERVICE, CarIds.ZONE_PASSENGER, value, 0, false,
+                        turningOff ? "Сервисный режим задней щётки выключен" : "Сервисный режим задней щётки");
             }
-            return write("wipers", CarIds.WIPER_SERVICE, zone, 1, 0, false,
-                    rear ? "Сервисный режим задней щётки" : "Сервисный режим щёток");
+            Action front = write("wipers", CarIds.WIPER_SERVICE, CarIds.ZONE_DRIVER, value, 0, false,
+                    turningOff ? "Сервисный режим щёток выключен" : "Сервисный режим щёток");
+            if ("atlas".equals(model(settings))) {
+                return sequence(front.success, front,
+                        write("wipers", CarIds.WIPER_SERVICE, CarIds.ZONE_PASSENGER, value, 0, false, ""));
+            }
+            return front;
         }
         Action drive = drive(text);
         if (drive != null) {
@@ -317,14 +335,16 @@ public final class CarCatalog {
             return write("prepare", CarIds.AC, 0, 1, 0, false, "Готовлю климат");
         }
         if (has(text, "подсветк")) {
+            int property = "monjaro".equals(model(settings)) ? CarIds.AMBIENCE_MONJARO : CarIds.AMBIENCE;
             if (off) {
-                return write("ambience", CarIds.AMBIENCE, 0, 0, 0, false, "Подсветка выключена");
+                return write("ambience", property, 0, 0, 0, false, "Подсветка выключена");
             }
-            return write("ambience", CarIds.AMBIENCE, 0, 1, 0, false, "Подсветка включена");
+            return write("ambience", property, 0, 1, 0, false, "Подсветка включена");
         }
         if (has(text, "яркост")) {
             int value = has(text, "минимум") ? 0 : has(text, "максимум") ? 15 : 8;
-            return new Action("lights", Kind.WRITE, CarIds.BRIGHTNESS, 0, 0, value, true, "Меняю яркость", null);
+            return new Action("lights", Kind.WRITE, CarIds.BRIGHTNESS, CarIds.ZONE_ALL, 0, value, true,
+                    "Меняю яркость", null);
         }
         Action lights = lights(text, off);
         if (lights != null) {
@@ -334,54 +354,106 @@ public final class CarCatalog {
     }
 
     public static boolean hiddenOnModel(String family, String model) {
-        return "ambience".equals(family) && "preface".equals(model);
+        return "ambience".equals(family) && "preface".equals(effective(model));
+    }
+
+    public static boolean unavailableOnModel(Action action, String model) {
+        if (action == null) {
+            return false;
+        }
+        String chosen = effective(model);
+        if (hiddenOnModel(action.family, chosen)) {
+            return true;
+        }
+        if (action.property == CarIds.EXTERIOR_LIGHT && !"preface".equals(chosen)) {
+            return true;
+        }
+        if ("monjaro".equals(chosen) && action.property == CarIds.BRIGHTNESS) {
+            return true;
+        }
+        if ("preface".equals(chosen) && (action.property == CarIds.SUNROOF_TILT
+                || (action.property == CarIds.WINDOW_POS
+                && (action.area == CarIds.ZONE_SUNROOF || action.area == CarIds.ZONE_SUNSHADE
+                || action.area == CarIds.ZONE_SUNSHADE_MONJARO)))) {
+            return true;
+        }
+        if (("monjaro".equals(chosen) || "preface".equals(chosen))
+                && action.property == CarIds.WIPER_SERVICE && action.area == CarIds.ZONE_PASSENGER) {
+            return true;
+        }
+        if (action.then != null) {
+            for (Action step : action.then) {
+                if (unavailableOnModel(step, chosen)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     static int windshieldHeatId(SettingsStore settings) {
-        String model = settings == null ? "atlas" : settings.carModel();
-        if ("preface".equals(model)) {
+        return windshieldHeatId(model(settings));
+    }
+
+    static int windshieldHeatId(String model) {
+        String chosen = effective(model);
+        if ("preface".equals(chosen)) {
             return CarIds.WINDSHIELD_HEAT_PREFACE;
         }
+        if ("monjaro".equals(chosen)) {
+            return CarIds.WINDSHIELD_HEAT_MONJARO;
+        }
         return CarIds.WINDSHIELD_HEAT_ATLAS;
+    }
+
+    static String model(SettingsStore settings) {
+        return settings == null ? "atlas" : settings.effectiveCarModel();
+    }
+
+    private static String effective(String model) {
+        if (model == null || model.isEmpty() || "other".equals(model) || "other_test".equals(model)) {
+            return "atlas";
+        }
+        return model;
     }
 
     private static Action combined(String text, SettingsStore settings) {
         if (has(text, "проветри салон") || has(text, "проветри машин") || has(text, "проветрить")
                 || has(text, "режим проветривания")) {
             return sequence("Проветриваю салон",
-                    write("windows", CarIds.WINDOW_POS, CarIds.ZONE_DRIVER, 50, 0, false, ""),
-                    write("windows", CarIds.WINDOW_POS, CarIds.ZONE_PASSENGER, 50, 0, false, ""),
-                    write("windows", CarIds.WINDOW_POS, CarIds.ZONE_REAR_LEFT, 50, 0, false, ""),
-                    write("windows", CarIds.WINDOW_POS, CarIds.ZONE_REAR_RIGHT, 50, 0, false, ""),
-                    write("windows", CarIds.WINDOW_POS, CarIds.ZONE_SUNROOF, 100, 0, false, ""),
+                    window(CarIds.WINDOW_ROW_1_LEFT, 50),
+                    window(CarIds.WINDOW_ROW_1_RIGHT, 50),
+                    window(CarIds.WINDOW_ROW_2_LEFT, 50),
+                    window(CarIds.WINDOW_ROW_2_RIGHT, 50),
+                    window(CarIds.ZONE_SUNROOF, 100),
                     write("fan", CarIds.FAN_SPEED, 0, CarIds.FAN_LEVEL_1 + 8, 0, false, ""));
         }
         if (has(text, "закрой все") || has(text, "закрой всё") || has(text, "закрой машину")) {
             return sequence("Закрываю окна, люк и шторку",
-                    write("windows", CarIds.WINDOW_POS, CarIds.ZONE_DRIVER, 0, 0, false, ""),
-                    write("windows", CarIds.WINDOW_POS, CarIds.ZONE_PASSENGER, 0, 0, false, ""),
-                    write("windows", CarIds.WINDOW_POS, CarIds.ZONE_REAR_LEFT, 0, 0, false, ""),
-                    write("windows", CarIds.WINDOW_POS, CarIds.ZONE_REAR_RIGHT, 0, 0, false, ""),
-                    write("windows", CarIds.WINDOW_POS, CarIds.ZONE_SUNROOF, 0, 0, false, ""),
-                    write("windows", CarIds.WINDOW_POS, CarIds.ZONE_SUNSHADE, 0, 0, false, ""));
+                    window(CarIds.WINDOW_ROW_1_LEFT, 0),
+                    window(CarIds.WINDOW_ROW_1_RIGHT, 0),
+                    window(CarIds.WINDOW_ROW_2_LEFT, 0),
+                    window(CarIds.WINDOW_ROW_2_RIGHT, 0),
+                    window(CarIds.ZONE_SUNROOF, 0),
+                    window(sunshadeZone(settings), 0));
         }
         if (has(text, "зимн")) {
             return sequence("Зимний режим",
-                    write("temp", CarIds.TEMP, CarIds.ZONE_DRIVER, 0, 24f, true, ""),
+                    temperature(24, ""),
                     write("seats", CarIds.SEAT_HEAT, CarIds.ZONE_DRIVER, CarIds.SEAT_HEAT_2, 0, false, ""),
                     write("seats", CarIds.STEERING_HEAT, 0, CarIds.STEERING_HEAT_2, 0, false, ""));
         }
         if (has(text, "сильно холодно") || has(text, "сильно замерз")) {
             return sequence("Грею сильнее",
-                    write("temp", CarIds.TEMP, CarIds.ZONE_DRIVER, 0, 28f, true, ""),
+                    temperature(28, ""),
                     write("seats", CarIds.SEAT_HEAT, CarIds.ZONE_DRIVER, CarIds.SEAT_HEAT_3, 0, false, ""),
                     write("seats", CarIds.STEERING_HEAT, 0, CarIds.STEERING_HEAT_3, 0, false, ""),
-                    write("direction", CarIds.BLOWING, 0, CarIds.BLOWING_FACE_LEG, 0, false, ""));
+                    blow(CarIds.BLOWING_FACE_LEG, ""));
         }
         if (has(text, "мне холодно") || text.equals("холодно") || has(text, "замерз")
                 || has(text, "согрей")) {
             return sequence("Согреваю",
-                    write("temp", CarIds.TEMP, CarIds.ZONE_DRIVER, 0, 24f, true, ""),
+                    temperature(24, ""),
                     write("seats", CarIds.SEAT_HEAT, CarIds.ZONE_DRIVER, CarIds.SEAT_HEAT_2, 0, false, ""),
                     write("seats", CarIds.STEERING_HEAT, 0, CarIds.STEERING_HEAT_2, 0, false, ""));
         }
@@ -397,7 +469,7 @@ public final class CarCatalog {
         }
         if (has(text, "мне жарко") || text.equals("жарко")) {
             return sequence("Охлаждаю",
-                    write("temp", CarIds.TEMP, CarIds.ZONE_DRIVER, 0, 19f, true, ""),
+                    temperature(19, ""),
                     write("seats", CarIds.SEAT_HEAT, CarIds.ZONE_DRIVER, 0, 0, false, ""),
                     write("seats", CarIds.STEERING_HEAT, 0, 0, 0, false, ""),
                     write("seats", CarIds.SEAT_VENT, CarIds.ZONE_DRIVER, CarIds.SEAT_VENT_1, 0, false, ""),
@@ -405,12 +477,12 @@ public final class CarCatalog {
         }
         if (has(text, "летн")) {
             return sequence("Летний режим",
-                    write("temp", CarIds.TEMP, CarIds.ZONE_DRIVER, 0, 20f, true, ""),
+                    temperature(20, ""),
                     write("climate", CarIds.AC, 0, 1, 0, false, ""),
                     write("seats", CarIds.SEAT_VENT, CarIds.ZONE_DRIVER, CarIds.SEAT_VENT_1 + 1, 0, false, ""),
                     write("seats", CarIds.SEAT_HEAT, CarIds.ZONE_DRIVER, 0, 0, false, ""),
                     write("seats", CarIds.STEERING_HEAT, 0, 0, 0, false, ""),
-                    write("windows", CarIds.WINDOW_POS, CarIds.ZONE_SUNSHADE, 100, 0, false, ""));
+                    window(sunshadeZone(settings), 100));
         }
         if ((has(text, "все") || has(text, "всё")) && (has(text, "подогрев") || has(text, "обогрев")
                 || has(text, "вентиляц"))) {
@@ -438,28 +510,28 @@ public final class CarCatalog {
             return null;
         }
         if (face && legs && glass) {
-            return write("direction", CarIds.BLOWING, 0, CarIds.BLOWING_ALL, 0, false, "Воздух везде");
+            return blow(CarIds.BLOWING_ALL, "Воздух везде");
         }
         if (has(text, "везде") || has(text, "всюду")) {
-            return write("direction", CarIds.BLOWING, 0, CarIds.BLOWING_ALL, 0, false, "Воздух везде");
+            return blow(CarIds.BLOWING_ALL, "Воздух везде");
         }
         if (face && legs) {
-            return write("direction", CarIds.BLOWING, 0, CarIds.BLOWING_FACE_LEG, 0, false, "Воздух в лицо и на ноги");
+            return blow(CarIds.BLOWING_FACE_LEG, "Воздух в лицо и на ноги");
         }
         if (face && glass) {
-            return write("direction", CarIds.BLOWING, 0, CarIds.BLOWING_FACE_WINDOW, 0, false, "Воздух в лицо и на стекло");
+            return blow(CarIds.BLOWING_FACE_WINDOW, "Воздух в лицо и на стекло");
         }
         if (legs && glass) {
-            return write("direction", CarIds.BLOWING, 0, CarIds.BLOWING_LEG_WINDOW, 0, false, "Воздух на ноги и стекло");
+            return blow(CarIds.BLOWING_LEG_WINDOW, "Воздух на ноги и стекло");
         }
         if (legs) {
-            return write("direction", CarIds.BLOWING, 0, CarIds.BLOWING_LEG, 0, false, "Воздух на ноги");
+            return blow(CarIds.BLOWING_LEG, "Воздух на ноги");
         }
         if (glass) {
-            return write("direction", CarIds.BLOWING, 0, CarIds.BLOWING_WINDOW, 0, false, "Воздух на стекло");
+            return blow(CarIds.BLOWING_WINDOW, "Воздух на стекло");
         }
         if (face) {
-            return write("direction", CarIds.BLOWING, 0, CarIds.BLOWING_FACE, 0, false, "Воздух в лицо");
+            return blow(CarIds.BLOWING_FACE, "Воздух в лицо");
         }
         return null;
     }
@@ -509,19 +581,20 @@ public final class CarCatalog {
                 off ? "Подогрев сиденья выключен" : "Грею сиденье");
     }
 
-    private static Action windows(String text) {
+    private static Action windows(String text, SettingsStore settings) {
         if (!has(text, "крышк") && (has(text, "люк") || has(text, "крыш"))) {
             if (has(text, "проветр") || has(text, "приоткрой")) {
-                return write("windows", CarIds.SUNROOF_TILT, 0, 1, 0, false, "Люк на проветривание");
+                int zone = "monjaro".equals(model(settings)) ? 0 : CarIds.ZONE_SUNROOF;
+                return write("windows", CarIds.SUNROOF_TILT, zone, 1, 0, false, "Люк на проветривание");
             }
             if (has(text, "закрой") || has(text, "закрыть")) {
-                return write("windows", CarIds.WINDOW_POS, CarIds.ZONE_SUNROOF, 0, 0, false, "Закрываю люк");
+                return window(CarIds.ZONE_SUNROOF, 0, "Закрываю люк");
             }
-            return write("windows", CarIds.WINDOW_POS, CarIds.ZONE_SUNROOF, 100, 0, false, "Открываю люк");
+            return window(CarIds.ZONE_SUNROOF, 100, "Открываю люк");
         }
         if (has(text, "шторк") || has(text, "панорам")) {
             int position = has(text, "половин") ? 50 : (has(text, "закрой") || has(text, "закрыть") ? 0 : 100);
-            return write("windows", CarIds.WINDOW_POS, CarIds.ZONE_SUNSHADE, position, 0, false,
+            return window(sunshadeZone(settings), position,
                     position == 0 ? "Закрываю шторку" : "Открываю шторку");
         }
         if (!(has(text, "окно") || has(text, "окна") || has(text, "окн"))) {
@@ -536,59 +609,60 @@ public final class CarCatalog {
         int position = close ? 0 : percent == null ? 100 : Math.max(0, Math.min(100, percent));
         if (has(text, "все окна") || has(text, "все окн")) {
             return sequence(close ? "Закрываю все окна" : "Открываю все окна",
-                    write("windows", CarIds.WINDOW_POS, CarIds.ZONE_DRIVER, position, 0, false, ""),
-                    write("windows", CarIds.WINDOW_POS, CarIds.ZONE_PASSENGER, position, 0, false, ""),
-                    write("windows", CarIds.WINDOW_POS, CarIds.ZONE_REAR_LEFT, position, 0, false, ""),
-                    write("windows", CarIds.WINDOW_POS, CarIds.ZONE_REAR_RIGHT, position, 0, false, ""));
+                    window(CarIds.WINDOW_ROW_1_LEFT, position),
+                    window(CarIds.WINDOW_ROW_1_RIGHT, position),
+                    window(CarIds.WINDOW_ROW_2_LEFT, position),
+                    window(CarIds.WINDOW_ROW_2_RIGHT, position));
         }
-        int zone = CarIds.ZONE_DRIVER;
+        int zone = CarIds.WINDOW_ROW_1_LEFT;
         if (has(text, "пассажир") || has(text, "правое окно") || has(text, "прав")) {
-            zone = CarIds.ZONE_PASSENGER;
+            zone = CarIds.WINDOW_ROW_1_RIGHT;
         }
         if (has(text, "задн") && has(text, "лев")) {
-            zone = CarIds.ZONE_REAR_LEFT;
+            zone = CarIds.WINDOW_ROW_2_LEFT;
         } else if (has(text, "задн")) {
-            zone = CarIds.ZONE_REAR_RIGHT;
+            zone = CarIds.WINDOW_ROW_2_RIGHT;
         } else if (has(text, "левое окно") || has(text, "водител")) {
-            zone = CarIds.ZONE_DRIVER;
+            zone = CarIds.WINDOW_ROW_1_LEFT;
         }
-        return write("windows", CarIds.WINDOW_POS, zone, position, 0, false,
-                close ? "Закрываю окно" : "Открываю окно");
+        return window(zone, position, close ? "Закрываю окно" : "Открываю окно");
     }
 
     private static Action drive(String text) {
-        if (has(text, "режим спорт") || text.equals("спорт") || has(text, "режим комфорт")
-                || text.equals("комфорт")) {
-            return write("drive", CarIds.DRIVE_MODE, 0, 1, 0, false, "Меняю режим вождения");
+        if (has(text, "режим спорт") || text.equals("спорт")) {
+            return write("drive", CarIds.DRIVE_MODE, 0, CarIds.DRIVE_SPORT, 0, false, "Режим спорт");
+        }
+        if (has(text, "режим комфорт") || text.equals("комфорт")) {
+            return write("drive", CarIds.DRIVE_MODE, 0, CarIds.DRIVE_COMFORT, 0, false, "Режим комфорт");
         }
         Integer mode = null;
         String label = null;
         if (has(text, "спорт плюс") || has(text, "спортплюс")) {
-            mode = 7;
+            mode = CarIds.DRIVE_SPORT_PLUS;
             label = "Спорт плюс";
         } else if (has(text, "эконом") || has(text, "режим эко")) {
-            mode = 1;
+            mode = CarIds.DRIVE_ECO;
             label = "Эконом";
         } else if (has(text, "бездорож")) {
-            mode = 5;
+            mode = CarIds.DRIVE_OFFROAD;
             label = "Бездорожье";
         } else if (has(text, "смарт") || has(text, "интеллект") || has(text, "адаптив")) {
-            mode = 6;
+            mode = CarIds.DRIVE_ADAPTIVE;
             label = "Интеллектуальный режим";
         } else if (has(text, "пауэр") || has(text, "форсаж") || has(text, "мощност")) {
-            mode = 10;
+            mode = CarIds.DRIVE_POWER;
             label = "Мощность";
         } else if (has(text, "снег")) {
-            mode = 11;
+            mode = CarIds.DRIVE_SNOW;
             label = "Снег";
         } else if (has(text, "песок")) {
-            mode = 12;
+            mode = CarIds.DRIVE_SAND;
             label = "Песок";
         } else if (has(text, "гряз")) {
-            mode = 13;
+            mode = CarIds.DRIVE_MUD;
             label = "Грязь";
         } else if (has(text, "камн") || has(text, "скал")) {
-            mode = 14;
+            mode = CarIds.DRIVE_ROCK;
             label = "Камни";
         }
         if (mode == null) {
@@ -608,17 +682,18 @@ public final class CarCatalog {
                     write("lights", CarIds.READING_LIGHT, CarIds.ZONE_REAR_RIGHT, value, 0, false, ""));
         }
         if (has(text, "габарит") || has(text, "позицион")) {
-            return write("lights", CarIds.EXTERIOR_LIGHT, 0, off ? 0 : CarIds.LIGHT_PARK, 0, false,
+            return write("lights", CarIds.EXTERIOR_LIGHT, CarIds.ZONE_ALL, off ? 0 : CarIds.LIGHT_PARK, 0, false,
                     off ? "Габариты выключены" : "Габариты");
         }
         if (has(text, "автоматический свет") || has(text, "авто свет") || has(text, "свет авто")) {
-            return write("lights", CarIds.EXTERIOR_LIGHT, 0, CarIds.LIGHT_AUTO, 0, false, "Автоматический свет");
+            return write("lights", CarIds.EXTERIOR_LIGHT, CarIds.ZONE_ALL, CarIds.LIGHT_AUTO, 0, false,
+                    "Автоматический свет");
         }
         if (has(text, "ближний свет") || has(text, "включи фары")) {
-            return write("lights", CarIds.EXTERIOR_LIGHT, 0, CarIds.LIGHT_LOW, 0, false, "Ближний свет");
+            return write("lights", CarIds.EXTERIOR_LIGHT, CarIds.ZONE_ALL, CarIds.LIGHT_LOW, 0, false, "Ближний свет");
         }
         if (has(text, "выключи фары") || has(text, "отключи фары") || has(text, "выключи внешн")) {
-            return write("lights", CarIds.EXTERIOR_LIGHT, 0, 0, 0, false, "Фары выключены");
+            return write("lights", CarIds.EXTERIOR_LIGHT, CarIds.ZONE_ALL, 0, 0, false, "Фары выключены");
         }
         return null;
     }
@@ -686,6 +761,13 @@ public final class CarCatalog {
         return 1;
     }
 
+    private static Integer climateDegrees(String text) {
+        if (!has(text, "температура") && !has(text, "градус") && !has(text, "климат")) {
+            return null;
+        }
+        return firstNumber(text);
+    }
+
     private static Integer numberAfter(String text, String first, String second) {
         if (!has(text, first) && !has(text, second)) {
             return null;
@@ -699,18 +781,59 @@ public final class CarCatalog {
             if (word.matches("\\d+")) {
                 return Integer.parseInt(word);
             }
+        }
+        Integer spoken = spokenTemperature(text);
+        if (spoken != null) {
+            return spoken;
+        }
+        for (String word : words) {
             Integer named = namedNumber(word);
             if (named != null) {
                 return named;
             }
         }
-        if (has(text, "двадцать два")) {
-            return 22;
-        }
-        if (has(text, "двадцать четыре")) {
-            return 24;
+        return null;
+    }
+
+    private static Integer spokenTemperature(String text) {
+        String[][] values = {
+                {"двадцать восемь", "28"}, {"двадцать семь", "27"}, {"двадцать шесть", "26"},
+                {"двадцать пять", "25"}, {"двадцать четыре", "24"}, {"двадцать три", "23"},
+                {"двадцать два", "22"}, {"двадцать один", "21"}, {"двадцать", "20"},
+                {"девятнадцать", "19"}, {"восемнадцать", "18"}, {"семнадцать", "17"},
+                {"шестнадцать", "16"}
+        };
+        for (String[] value : values) {
+            if (has(text, value[0])) {
+                return Integer.parseInt(value[1]);
+            }
         }
         return null;
+    }
+
+    private static Action stepTemp(int adjust, String success) {
+        return new Action("temp", Kind.WRITE, CarIds.TEMP, CarIds.ZONE_DRIVER, 0, 0, true,
+                success, null, adjust);
+    }
+
+    private static Action temperature(int degrees, String success) {
+        return write("temp", CarIds.TEMP, CarIds.ZONE_DRIVER, 0, degrees, true, success);
+    }
+
+    private static Action window(int zone, int position) {
+        return window(zone, position, "");
+    }
+
+    private static Action window(int zone, int position, String success) {
+        return write("windows", CarIds.WINDOW_POS, zone, 0, position, true, success);
+    }
+
+    private static Action blow(int mode, String success) {
+        return write("direction", CarIds.BLOWING, CarIds.ZONE_ROW_1_ALL, mode, 0, false, success);
+    }
+
+    private static int sunshadeZone(SettingsStore settings) {
+        return "monjaro".equals(model(settings)) ? CarIds.ZONE_SUNSHADE_MONJARO : CarIds.ZONE_SUNSHADE;
     }
 
     private static Integer namedNumber(String word) {

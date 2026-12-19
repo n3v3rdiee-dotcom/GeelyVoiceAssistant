@@ -156,10 +156,20 @@ public final class SettingsStore {
 
     public String carModel() {
         String model = prefs.getString("car_model", "atlas");
-        if ("preface".equals(model) || "monjaro".equals(model) || "other".equals(model)) {
-            return model;
+        if ("monjaro_test".equals(model)) {
+            return "monjaro";
+        }
+        if ("preface".equals(model) || "monjaro".equals(model) || "other".equals(model)
+                || "other_test".equals(model)) {
+            return "other_test".equals(model) ? "other" : model;
         }
         return "atlas";
+    }
+
+    /** Model used for ECarX routing. The test model follows the Atlas calls. */
+    public String effectiveCarModel() {
+        String model = carModel();
+        return "other".equals(model) ? "atlas" : model;
     }
 
     public void setCarModel(String model) {
