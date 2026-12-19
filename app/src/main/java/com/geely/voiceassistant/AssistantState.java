@@ -1,10 +1,10 @@
 package com.geely.voiceassistant;
 
 /**
- * Real microphone-service state. A successful startForegroundService call is only a request.
- * The head-unit boot restriction is not proven by this snapshot.
+ * Single status for the microphone service, the main screen, and the widget.
+ * A successful startForegroundService call is only a request.
  */
-public final class VoiceRuntime {
+public final class AssistantState {
     public static final class Snapshot {
         public final boolean startRequested;
         public final boolean startAccepted;
@@ -12,7 +12,9 @@ public final class VoiceRuntime {
         public final boolean foreground;
         public final boolean recording;
         public final boolean engineReady;
+        public final boolean listening;
         public final String detail;
+        public final String error;
 
         Snapshot(
                 boolean startRequested,
@@ -21,27 +23,53 @@ public final class VoiceRuntime {
                 boolean foreground,
                 boolean recording,
                 boolean engineReady,
-                String detail) {
+                boolean listening,
+                String detail,
+                String error) {
             this.startRequested = startRequested;
             this.startAccepted = startAccepted;
             this.created = created;
             this.foreground = foreground;
             this.recording = recording;
             this.engineReady = engineReady;
+            this.listening = listening;
             this.detail = detail == null ? "" : detail;
+            this.error = error == null ? "" : error;
         }
 
         public String screenLine(boolean wakeEnabled, String wakePhrase) {
+            if (!error.isEmpty() && (!recording || !engineReady)) {
+                return error;
+            }
             if (!recording) {
                 return detail.isEmpty() ? "Служба микрофона не пишет" : detail;
             }
             if (!engineReady) {
-                return "Микрофон пишет, распознавание ещё не готово";
+                return error.isEmpty() ? "Микрофон пишет, распознавание ещё не готово" : error;
+            }
+            if (listening) {
+                return "Слушаю";
             }
             if (!wakeEnabled) {
                 return "Микрофон пишет. Активация выключена";
             }
             return "Микрофон пишет. Ожидание фразы «" + wakePhrase + "»";
+        }
+
+        public String widgetLine(boolean wakeEnabled, String wakePhrase) {
+            if (listening) {
+                return "Слушаю";
+            }
+            if (!error.isEmpty() && (!recording || !engineReady)) {
+                return error;
+            }
+            if (!recording || !engineReady) {
+                return detail.isEmpty() ? "Служба микрофона не пишет" : detail;
+            }
+            if (wakeEnabled) {
+                return "Скажите «" + wakePhrase + "»";
+            }
+            return "Нажмите, чтобы говорить";
         }
     }
 
@@ -51,9 +79,11 @@ public final class VoiceRuntime {
     private static boolean foreground;
     private static boolean recording;
     private static boolean engineReady;
+    private static boolean listening;
     private static String detail = "Служба микрофона ещё не запускалась";
+    private static String error = "";
 
-    private VoiceRuntime() {
+    private AssistantState() {
     }
 
     static synchronized void reset() {
@@ -63,19 +93,24 @@ public final class VoiceRuntime {
         foreground = false;
         recording = false;
         engineReady = false;
+        listening = false;
         detail = "Служба микрофона ещё не запускалась";
+        error = "";
     }
 
     public static synchronized void notePermissionMissing() {
         startRequested = false;
         startAccepted = false;
-        detail = "Нет разрешения на микрофон";
+        listening = false;
+        error = "Нет разрешения на микрофон";
+        detail = error;
     }
 
     public static synchronized void noteStartAccepted() {
         startRequested = true;
         startAccepted = true;
         if (!created) {
+            error = "";
             detail = "Запрос запуска принят, запись ещё не подтверждена";
         }
     }
@@ -87,7 +122,9 @@ public final class VoiceRuntime {
         foreground = false;
         recording = false;
         engineReady = false;
-        detail = reason == null || reason.isEmpty() ? "Запуск службы отклонён" : reason;
+        listening = false;
+        error = reason == null || reason.isEmpty() ? "Запуск службы отклонён" : reason;
+        detail = error;
     }
 
     public static synchronized void noteCreated() {
@@ -106,22 +143,48 @@ public final class VoiceRuntime {
     public static synchronized void noteForegroundBlocked(String reason) {
         foreground = false;
         recording = false;
-        detail = reason == null || reason.isEmpty() ? "Передний план службы отклонён" : reason;
+        listening = false;
+        error = reason == null || reason.isEmpty() ? "Передний план службы отклонён" : reason;
+        detail = error;
     }
 
     public static synchronized void noteRecording(boolean value) {
         recording = value;
         if (value) {
-            detail = "Микрофон пишет";
+            if (error.startsWith("Микрофон") || error.startsWith("Служба на переднем плане")) {
+                error = "";
+            }
+            detail = listening ? "Слушаю" : "Микрофон пишет";
         } else if (foreground) {
-            detail = "Служба на переднем плане, микрофон не пишет";
+            error = "Служба на переднем плане, микрофон не пишет";
+            detail = error;
         }
     }
 
     public static synchronized void noteEngine(boolean ready, String status) {
         engineReady = ready;
-        if (!ready && status != null && !status.isEmpty()) {
-            detail = status;
+        if (!ready) {
+            error = status == null || status.isEmpty() ? "Распознавание не готово" : status;
+            detail = error;
+        } else if (recording) {
+            error = "";
+            detail = listening ? "Слушаю" : "Микрофон пишет";
+        }
+    }
+
+    public static synchronized void noteListening(boolean value) {
+        listening = value;
+        if (value) {
+            detail = "Слушаю";
+        } else if (recording && engineReady) {
+            detail = "Микрофон пишет";
+        }
+    }
+
+    public static synchronized void noteError(String reason) {
+        error = reason == null ? "" : reason;
+        if (!error.isEmpty()) {
+            detail = error;
         }
     }
 
@@ -130,10 +193,25 @@ public final class VoiceRuntime {
         foreground = false;
         recording = false;
         engineReady = false;
-        detail = "Служба микрофона остановлена";
+        listening = false;
+        error = "Служба микрофона остановлена";
+        detail = error;
+    }
+
+    public static synchronized boolean listening() {
+        return listening;
     }
 
     public static synchronized Snapshot snapshot() {
-        return new Snapshot(startRequested, startAccepted, created, foreground, recording, engineReady, detail);
+        return new Snapshot(
+                startRequested,
+                startAccepted,
+                created,
+                foreground,
+                recording,
+                engineReady,
+                listening,
+                detail,
+                error);
     }
 }

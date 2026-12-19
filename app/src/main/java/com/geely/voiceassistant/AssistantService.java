@@ -13,6 +13,7 @@ import android.media.ToneGenerator;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.util.Log;
 import com.geely.voiceassistant.car.CarAdapter;
 import com.geely.voiceassistant.command.CommandRouter;
@@ -37,6 +38,7 @@ public final class AssistantService extends Service {
     public static final String ACTION_RELOAD = "reload";
 
     private final Handler main = new Handler(Looper.getMainLooper());
+    private final Object queueLock = new Object();
     private SettingsStore settings;
     private UserLibrary library;
     private CarAdapter car;
@@ -50,14 +52,20 @@ public final class AssistantService extends Service {
     private volatile boolean running;
     private volatile boolean session;
 
+    private boolean pendingListen;
+    private boolean pendingReload;
+    private String pendingPhrase;
+
     public static boolean sessionLive() {
         return sessionLive;
     }
+
     private volatile boolean cancelSession;
     private volatile boolean debugSession;
     private long sessionDeadline;
     private String sessionHeard = "";
     private String lastWakeHeard = "";
+    private String lastPublished = "";
 
     /**
      * Asks Android to start the microphone service.
@@ -65,16 +73,19 @@ public final class AssistantService extends Service {
      */
     public static boolean startIfAllowed(Context context) {
         if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            VoiceRuntime.notePermissionMissing();
+            AssistantState.notePermissionMissing();
+            VoiceWidgetProvider.refresh(context);
             return false;
         }
         try {
             context.startForegroundService(new Intent(context, AssistantService.class));
-            VoiceRuntime.noteStartAccepted();
+            AssistantState.noteStartAccepted();
+            VoiceWidgetProvider.refresh(context);
             return true;
         } catch (RuntimeException error) {
             Log.w(TAG, "voice service start blocked", error);
-            VoiceRuntime.noteStartBlocked("Запуск службы отклонён");
+            AssistantState.noteStartBlocked("Запуск службы отклонён");
+            VoiceWidgetProvider.refresh(context);
             return false;
         }
     }
@@ -90,32 +101,31 @@ public final class AssistantService extends Service {
         speaker = new Speaker();
         speaker.start(this);
         mic = new MicCapture();
-        VoiceRuntime.noteCreated();
+        AssistantState.noteCreated();
         try {
             startForeground(7, notification(getString(R.string.notification_idle)));
-            VoiceRuntime.noteForeground();
+            AssistantState.noteForeground();
         } catch (RuntimeException error) {
             Log.w(TAG, "microphone foreground start blocked", error);
-            VoiceRuntime.noteForegroundBlocked("Передний план службы отклонён");
+            AssistantState.noteForegroundBlocked("Передний план службы отклонён");
+            publishStatus();
             stopSelf();
             return;
         }
+        publishStatus();
         startWorker();
-        VoiceWidgetProvider.refresh(this);
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         String action = intent == null ? null : intent.getAction();
         if (ACTION_LISTEN.equals(action) || Actions.LISTEN.equals(action)) {
-            beginSession("button");
+            queueListen();
         } else if (ACTION_PHRASE.equals(action) && intent != null) {
             String phrase = intent.getStringExtra(Actions.EXTRA_PHRASE);
-            beginSession("debug");
-            final String spoken = phrase == null ? "" : phrase;
-            new Thread(() -> finishWithText(spoken, spoken.trim().isEmpty()), "gva-debug-phrase").start();
+            queuePhrase(phrase == null ? "" : phrase);
         } else if (ACTION_RELOAD.equals(action)) {
-            reloadEngine();
+            queueReload();
         }
         return START_STICKY;
     }
@@ -124,17 +134,28 @@ public final class AssistantService extends Service {
     public void onDestroy() {
         running = false;
         cancelSession = true;
-        sessionAudio.end();
-        sessionLive = false;
-        if (mic != null) {
-            mic.close();
+        Thread current = worker;
+        if (current != null) {
+            current.interrupt();
+            try {
+                current.join(2500);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
         }
-        if (engine != null) {
-            engine.stop();
+        if (current != null && current.isAlive()) {
+            Log.w(TAG, "voice worker still running at destroy");
+        } else {
+            if (sessionAudio != null) {
+                sessionAudio.end();
+            }
+            if (mic != null) {
+                mic.close();
+            }
+            AssistantState.noteStopped();
+            VoiceWidgetProvider.refresh(this);
         }
         speaker.stop();
-        VoiceRuntime.noteStopped();
-        VoiceWidgetProvider.setAssistantActive(this, false);
         super.onDestroy();
     }
 
@@ -149,6 +170,50 @@ public final class AssistantService extends Service {
         worker.start();
     }
 
+    private void queueListen() {
+        synchronized (queueLock) {
+            pendingListen = true;
+        }
+    }
+
+    private void queuePhrase(String phrase) {
+        synchronized (queueLock) {
+            pendingPhrase = phrase;
+        }
+    }
+
+    private void queueReload() {
+        synchronized (queueLock) {
+            pendingReload = true;
+        }
+    }
+
+    private void drainQueue() {
+        boolean reload;
+        boolean listen;
+        String phrase;
+        synchronized (queueLock) {
+            reload = pendingReload;
+            pendingReload = false;
+            listen = pendingListen;
+            pendingListen = false;
+            phrase = pendingPhrase;
+            pendingPhrase = null;
+        }
+        if (reload) {
+            reloadEngine();
+        }
+        if (listen) {
+            beginSession("button");
+        }
+        if (phrase != null) {
+            if (!session) {
+                beginSession("debug");
+                finishWithText(phrase, phrase.trim().isEmpty());
+            }
+        }
+    }
+
     private void reloadEngine() {
         if (engine != null) {
             engine.stop();
@@ -156,75 +221,92 @@ public final class AssistantService extends Service {
         engine = EngineFactory.create(this, settings);
         if (!engine.start()) {
             Log.w(TAG, engine.status());
-            VoiceRuntime.noteEngine(false, engine.status());
+            AssistantState.noteEngine(false, engine.status());
         } else {
             List<String> phrases = router.vocabulary(settings.wakePhrase());
             engine.setVocabulary(phrases);
             engine.resetUtterance();
-            VoiceRuntime.noteEngine(true, engine.status());
+            AssistantState.noteEngine(true, engine.status());
             Log.i(TAG, engine.status() + ", vocabulary=" + phrases.size());
         }
+        publishStatus();
     }
 
     private void loop() {
-        reloadEngine();
-        short[] buffer = new short[1600];
-        long nextDiagnostic = 0;
-        while (running) {
-            if (mic == null) {
-                break;
-            }
-            if (!ensureMic()) {
-                VoiceRuntime.noteRecording(false);
-                sleep(400);
-                continue;
-            }
-            if (mic.silenced(this)) {
-                mic.reopenOnce(settings.noiseSuppress(), settings.echoCancel());
-            }
-            int read = mic.read(buffer);
-            VoiceRuntime.noteRecording(mic.recording());
-            if (read == android.media.AudioRecord.ERROR_DEAD_OBJECT || read < 0) {
-                sleep(400);
-                continue;
-            }
-            if (read == 0) {
-                sleep(20);
-                continue;
-            }
-            String heard = "";
-            boolean wakeMatch = false;
-            if (engine != null && engine.ready()) {
-                if (session) {
-                    if (!debugSession) {
-                        followSession(buffer, read);
-                    }
-                } else if (settings.wakeEnabled() && !pausedWake()) {
-                    engine.accept(buffer, read);
-                    heard = engine.partial();
-                    if (engine.endpoint()) {
-                        String finished = engine.finishUtterance();
-                        if (finished != null && !finished.trim().isEmpty()) {
-                            heard = finished;
+        try {
+            reloadEngine();
+            short[] buffer = new short[1600];
+            long nextDiagnostic = 0;
+            while (running) {
+                drainQueue();
+                if (mic == null) {
+                    break;
+                }
+                if (!ensureMic()) {
+                    AssistantState.noteRecording(false);
+                    publishStatus();
+                    sleep(400);
+                    continue;
+                }
+                if (mic.silenced(this)) {
+                    mic.reopenOnce(settings.noiseSuppress(), settings.echoCancel());
+                }
+                int read = mic.read(buffer);
+                AssistantState.noteRecording(mic.recording());
+                publishStatus();
+                if (read == android.media.AudioRecord.ERROR_DEAD_OBJECT || read < 0) {
+                    sleep(400);
+                    continue;
+                }
+                if (read == 0) {
+                    sleep(20);
+                    continue;
+                }
+                String heard = "";
+                boolean wakeMatch = false;
+                if (engine != null && engine.ready()) {
+                    if (session) {
+                        if (!debugSession) {
+                            followSession(buffer, read);
+                        }
+                    } else if (settings.wakeEnabled() && !pausedWake()) {
+                        engine.accept(buffer, read);
+                        heard = engine.partial();
+                        if (engine.endpoint()) {
+                            String finished = engine.finishUtterance();
+                            if (finished != null && !finished.trim().isEmpty()) {
+                                heard = finished;
+                            }
+                        }
+                        if (heard != null && !heard.trim().isEmpty() && !heard.equals(lastWakeHeard)) {
+                            lastWakeHeard = heard;
+                            Log.i(TAG, "wake heard: " + heard);
+                        }
+                        wakeMatch = PhraseSplit.containsPhrase(heard, settings.wakePhrase());
+                        if (wakeMatch) {
+                            engine.resetUtterance();
+                            beginSession("wake");
+                        } else if (engine.endpoint()) {
+                            engine.resetUtterance();
                         }
                     }
-                    if (heard != null && !heard.trim().isEmpty() && !heard.equals(lastWakeHeard)) {
-                        lastWakeHeard = heard;
-                        Log.i(TAG, "wake heard: " + heard);
-                    }
-                    wakeMatch = PhraseSplit.containsPhrase(heard, settings.wakePhrase());
-                    if (wakeMatch) {
-                        engine.resetUtterance();
-                        beginSession("wake");
-                    } else if (engine.endpoint()) {
-                        engine.resetUtterance();
-                    }
+                }
+                long now = SystemClock.elapsedRealtime();
+                if (now >= nextDiagnostic) {
+                    nextDiagnostic = now + 1000;
+                    Log.i(TAG, mic.diagnostic(heard, wakeMatch));
                 }
             }
-            long now = System.currentTimeMillis();
-            if (now >= nextDiagnostic) {
-                nextDiagnostic = now + 1000;
-                Log.i(TAG, mic.diagnostic(heard, wakeMatch));
+        } finally {
+            if (session) {
+                endSession();
+            }
+            if (mic != null) {
+                mic.close();
+            }
+            if (engine != null) {
+                engine.stop();
+                engine = null;
             }
         }
     }
@@ -232,7 +314,7 @@ public final class AssistantService extends Service {
     private void followSession(short[] buffer, int read) {
         engine.accept(buffer, read);
         sessionHeard = engine.partial();
-        boolean timedOut = System.currentTimeMillis() >= sessionDeadline;
+        boolean timedOut = SystemClock.elapsedRealtime() >= sessionDeadline;
         boolean ended = engine.endpoint() && sessionHeard != null && !sessionHeard.isEmpty();
         if (!timedOut && !ended && !cancelSession) {
             return;
@@ -263,7 +345,7 @@ public final class AssistantService extends Service {
         return mic.open(settings.noiseSuppress(), settings.echoCancel()) || mic.reopenOnce(settings.noiseSuppress(), settings.echoCancel());
     }
 
-    private synchronized void beginSession(String source) {
+    private void beginSession(String source) {
         if (session) {
             return;
         }
@@ -272,21 +354,37 @@ public final class AssistantService extends Service {
         cancelSession = false;
         debugSession = "debug".equals(source);
         sessionHeard = "";
-        sessionDeadline = System.currentTimeMillis() + settings.listenTimeoutMs();
+        sessionDeadline = SystemClock.elapsedRealtime() + settings.listenTimeoutMs();
         Log.i(TAG, "session start source=" + source);
-        sessionAudio.begin(settings);
-        VoiceWidgetProvider.setAssistantActive(this, true);
-        startForeground(7, notification(getString(R.string.notification_listen)));
-        main.post(this::showIslandIfNeeded);
-        if (engine != null) {
-            engine.resetUtterance();
-        }
-        if (!debugSession) {
-            new Thread(() -> Earcons.playStart(settings.earconsEnabled()), "gva-earcon").start();
+        try {
+            sessionAudio.begin(settings);
+            AssistantState.noteListening(true);
+            publishStatus();
+            startForeground(7, notification(getString(R.string.notification_listen)));
+            main.post(this::showIslandIfNeeded);
+            if (engine != null) {
+                engine.resetUtterance();
+            }
+            if (!debugSession) {
+                new Thread(() -> Earcons.playStart(settings.earconsEnabled()), "gva-earcon").start();
+            }
+        } catch (RuntimeException error) {
+            Log.w(TAG, "session start failed", error);
+            endSession();
         }
     }
 
     private void finishWithText(String text, boolean timeout) {
+        try {
+            SessionFinish.run(
+                    () -> handleCommand(text, timeout),
+                    this::endSession);
+        } catch (RuntimeException error) {
+            Log.w(TAG, "command handling failed", error);
+        }
+    }
+
+    private void handleCommand(String text, boolean timeout) {
         String reply;
         if (timeout) {
             reply = "Не расслышал";
@@ -302,21 +400,39 @@ public final class AssistantService extends Service {
         } else {
             showReplyNotification(reply);
         }
-        endSession();
     }
 
     private void endSession() {
-        sessionAudio.end();
-        session = false;
-        sessionLive = false;
-        debugSession = false;
-        VoiceWidgetProvider.setAssistantActive(this, false);
-        sendBroadcast(new Intent(Actions.SESSION_STOP).setPackage(getPackageName()));
-        startForeground(7, notification(getString(R.string.notification_idle)));
-        if (engine != null) {
-            engine.resetUtterance();
+        try {
+            session = false;
+            sessionLive = false;
+            debugSession = false;
+            AssistantState.noteListening(false);
+            sendBroadcast(new Intent(Actions.SESSION_STOP).setPackage(getPackageName()));
+            startForeground(7, notification(getString(R.string.notification_idle)));
+            if (engine != null) {
+                engine.resetUtterance();
+            }
+            Log.i(TAG, "session end");
+        } catch (RuntimeException error) {
+            Log.w(TAG, "session end failed", error);
+        } finally {
+            if (sessionAudio != null) {
+                sessionAudio.end();
+            }
+            publishStatus();
         }
-        Log.i(TAG, "session end");
+    }
+
+    private void publishStatus() {
+        AssistantState.Snapshot snapshot = AssistantState.snapshot();
+        String key = snapshot.listening + "|" + snapshot.recording + "|" + snapshot.engineReady
+                + "|" + snapshot.error + "|" + snapshot.detail;
+        if (key.equals(lastPublished)) {
+            return;
+        }
+        lastPublished = key;
+        VoiceWidgetProvider.refresh(this);
     }
 
     private void showIslandIfNeeded() {

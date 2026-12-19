@@ -1,0 +1,48 @@
+package com.geely.voiceassistant;
+
+import org.junit.Assert;
+import org.junit.Before;
+import org.junit.Test;
+
+public class AssistantStateTest {
+    @Before
+    public void resetState() {
+        AssistantState.reset();
+    }
+
+    @Test
+    public void acceptedStartIsNotRecording() {
+        AssistantState.noteStartAccepted();
+        AssistantState.Snapshot snapshot = AssistantState.snapshot();
+        Assert.assertTrue(snapshot.startAccepted);
+        Assert.assertFalse(snapshot.recording);
+        Assert.assertEquals(
+                "Запрос запуска принят, запись ещё не подтверждена",
+                snapshot.screenLine(true, "привет джилли"));
+    }
+
+    @Test
+    public void errorReasonIsSharedByScreenAndWidget() {
+        AssistantState.noteForeground();
+        AssistantState.noteRecording(false);
+        AssistantState.Snapshot snapshot = AssistantState.snapshot();
+        Assert.assertEquals("Служба на переднем плане, микрофон не пишет", snapshot.error);
+        Assert.assertEquals(snapshot.error, snapshot.screenLine(true, "привет джилли"));
+        Assert.assertEquals(snapshot.error, snapshot.widgetLine(true, "привет джилли"));
+    }
+
+    @Test
+    public void recordingShowsWakeOnlyAfterTheMicIsOpen() {
+        AssistantState.noteForeground();
+        AssistantState.noteRecording(true);
+        AssistantState.noteEngine(true, "sherpa-onnx готов");
+        Assert.assertEquals(
+                "Микрофон пишет. Ожидание фразы «привет джилли»",
+                AssistantState.snapshot().screenLine(true, "привет джилли"));
+        Assert.assertEquals(
+                "Скажите «привет джилли»",
+                AssistantState.snapshot().widgetLine(true, "привет джилли"));
+        AssistantState.noteStopped();
+        Assert.assertEquals("Служба микрофона остановлена", AssistantState.snapshot().screenLine(true, "привет джилли"));
+    }
+}

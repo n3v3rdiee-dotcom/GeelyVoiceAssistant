@@ -6,6 +6,7 @@ import android.media.AudioRecord;
 import android.media.MediaRecorder;
 import android.media.audiofx.AcousticEchoCanceler;
 import android.media.audiofx.NoiseSuppressor;
+import android.os.SystemClock;
 import android.util.Log;
 
 /** Single 16 kHz mono capture. A second recorder is never opened beside this one. */
@@ -25,7 +26,7 @@ public final class MicCapture {
         if (record != null && record.getRecordingState() == AudioRecord.RECORDSTATE_RECORDING) {
             return true;
         }
-        long now = System.currentTimeMillis();
+        long now = SystemClock.elapsedRealtime();
         if (!retry.allow(now)) {
             return false;
         }
@@ -91,7 +92,7 @@ public final class MicCapture {
         }
         if (read == AudioRecord.ERROR_DEAD_OBJECT) {
             Log.w(TAG, "microphone dead object, recordingState=" + lastRecordingState);
-            retry.fail(System.currentTimeMillis());
+            retry.fail(SystemClock.elapsedRealtime());
             close();
             return read;
         }

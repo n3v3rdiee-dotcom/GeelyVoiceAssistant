@@ -11,6 +11,7 @@ import android.os.Bundle;
 import android.util.TypedValue;
 import android.widget.RemoteViews;
 import com.geely.voiceassistant.Actions;
+import com.geely.voiceassistant.AssistantState;
 import com.geely.voiceassistant.ListeningActivity;
 import com.geely.voiceassistant.R;
 import com.geely.voiceassistant.store.SettingsStore;
@@ -18,7 +19,6 @@ import com.geely.voiceassistant.store.SettingsStore;
 /** Atlas home card. The widget only paints state and never opens the microphone. */
 public class VoiceWidgetProvider extends AppWidgetProvider {
     static final String PREFS = "gva_widget";
-    static final String KEY_ACTIVE = "assistant_active";
     static final String KEY_FONT_SP = "font_sp";
     static final int TITLE_SP = 29;
     static final int DEFAULT_FONT_SP = 22;
@@ -40,7 +40,7 @@ public class VoiceWidgetProvider extends AppWidgetProvider {
     public void onReceive(Context context, Intent intent) {
         String action = intent == null ? null : intent.getAction();
         if (Actions.SESSION_STOP.equals(action)) {
-            setAssistantActive(context, false);
+            refresh(context);
             return;
         }
         if (Actions.WAKE_CHANGED.equals(action)
@@ -82,7 +82,6 @@ public class VoiceWidgetProvider extends AppWidgetProvider {
             return;
         }
         Context app = context.getApplicationContext();
-        prefs(app).edit().putBoolean(KEY_ACTIVE, active).apply();
         refresh(app);
     }
 
@@ -128,7 +127,7 @@ public class VoiceWidgetProvider extends AppWidgetProvider {
         views.setTextViewTextSize(R.id.voiceWidgetTitle, TypedValue.COMPLEX_UNIT_SP, TITLE_SP);
         views.setTextViewTextSize(R.id.voiceWidgetStatus, TypedValue.COMPLEX_UNIT_SP, statusSp);
         views.setTextViewText(R.id.voiceWidgetStatus, statusText(context));
-        boolean listening = prefs(context).getBoolean(KEY_ACTIVE, false);
+        boolean listening = AssistantState.snapshot().listening;
         views.setViewVisibility(R.id.voiceWidgetMic, listening ? android.view.View.GONE : android.view.View.VISIBLE);
         views.setViewVisibility(R.id.voiceWidgetListen, listening ? android.view.View.VISIBLE : android.view.View.GONE);
         Intent intent = new Intent(context, ListeningActivity.class);
@@ -144,14 +143,8 @@ public class VoiceWidgetProvider extends AppWidgetProvider {
     }
 
     private static String statusText(Context context) {
-        if (prefs(context).getBoolean(KEY_ACTIVE, false)) {
-            return context.getString(R.string.voice_widget_listen);
-        }
         SettingsStore settings = new SettingsStore(context);
-        if (settings.wakeEnabled()) {
-            return context.getString(R.string.voice_widget_idle_phrase, settings.wakePhrase());
-        }
-        return context.getString(R.string.voice_widget_idle_off);
+        return AssistantState.snapshot().widgetLine(settings.wakeEnabled(), settings.wakePhrase());
     }
 
     private static int optionDp(Bundle options, String key, int fallback) {

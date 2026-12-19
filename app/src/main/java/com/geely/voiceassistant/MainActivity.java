@@ -72,12 +72,12 @@ public final class MainActivity extends Activity {
         if (status == null) {
             return;
         }
-        status.setText(VoiceRuntime.snapshot().screenLine(settings.wakeEnabled(), settings.wakePhrase()));
+        status.setText(AssistantState.snapshot().screenLine(settings.wakeEnabled(), settings.wakePhrase()));
         main.postDelayed(refreshStatus, 400);
     }
 
     private void refresh() {
-        status.setText(VoiceRuntime.snapshot().screenLine(settings.wakeEnabled(), settings.wakePhrase()));
+        status.setText(AssistantState.snapshot().screenLine(settings.wakeEnabled(), settings.wakePhrase()));
         String last = settings.lastResult();
         result.setText(last == null || last.isEmpty() ? "Последнего ответа ещё нет" : last);
         modules.removeAllViews();
