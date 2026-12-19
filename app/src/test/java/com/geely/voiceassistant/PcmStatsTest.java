@@ -21,5 +21,9 @@ public class PcmStatsTest {
         ring.add(new short[] {1, 2, 3}, 3);
         ring.add(new short[] {4, 5, 6}, 3);
         Assert.assertArrayEquals(new short[] {3, 4, 5, 6}, ring.copy());
+        ring.clear();
+        Assert.assertEquals(0, ring.copy().length);
+        ring.add(new short[] {8, 9}, 2);
+        Assert.assertArrayEquals(new short[] {8, 9}, ring.copy());
     }
 }

@@ -1,7 +1,7 @@
 package com.geely.voiceassistant.car;
 
 import android.content.Context;
-import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
 
 /** Debug-only fallback. Release builds keep Class.forName and never open the stub. */
 final class EcarxDebugClasses {
@@ -27,13 +27,14 @@ final class EcarxDebugClasses {
         if (context == null) {
             return null;
         }
-        if ((context.getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) == 0) {
-            return null;
-        }
         if (stubLoader != null) {
             return stubLoader;
         }
         try {
+            if (context.getPackageManager().checkSignatures(context.getPackageName(), STUB)
+                    != PackageManager.SIGNATURE_MATCH) {
+                return null;
+            }
             Context stub = context.createPackageContext(
                     STUB, Context.CONTEXT_INCLUDE_CODE | Context.CONTEXT_IGNORE_SECURITY);
             stubLoader = stub.getClassLoader();

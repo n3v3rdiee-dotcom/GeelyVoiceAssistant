@@ -8,6 +8,7 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.graphics.drawable.GradientDrawable;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
 import com.geely.voiceassistant.R;
@@ -35,8 +36,25 @@ public class VoiceWidgetConfigActivity extends Activity {
             return;
         }
 
-        sizeSp = VoiceWidgetProvider.fontSp(this);
-        LinearLayout page = Graphite.page(this, getString(R.string.voice_widget_font_title));
+        sizeSp = savedInstanceState == null ? VoiceWidgetProvider.fontSp(this)
+                : savedInstanceState.getInt(VoiceWidgetProvider.KEY_FONT_SP);
+        int pad = Graphite.dp(this, 20);
+        ScrollView scroll = new ScrollView(this);
+        GradientDrawable background = new GradientDrawable();
+        background.setColor(Graphite.BG);
+        background.setCornerRadius(pad);
+        scroll.setBackground(background);
+        scroll.setClipToOutline(true);
+        LinearLayout page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+        page.setPadding(pad, pad, pad, pad);
+        scroll.addView(page);
+        setContentView(scroll);
+        int width = Math.min(Graphite.dp(this, 520),
+                Math.round(getResources().getDisplayMetrics().widthPixels * 0.92f));
+        getWindow().setLayout(width, android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
+        page.addView(Graphite.text(this, getString(R.string.voice_widget_font_title),
+                24, Graphite.TEXT, true));
         page.addView(Graphite.text(this,
                 "Размер подписи на карточке голосового помощника.",
                 16, Graphite.MUTED, false));
@@ -86,6 +104,12 @@ public class VoiceWidgetConfigActivity extends Activity {
         showSize(sizeSp);
     }
 
+    @Override
+    protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        state.putInt(VoiceWidgetProvider.KEY_FONT_SP, sizeSp);
+    }
+
     private TextView stepButton(String label, int delta) {
         TextView button = Graphite.text(this, label, 20, Graphite.TEXT, true);
         button.setGravity(Gravity.CENTER);
@@ -101,7 +125,7 @@ public class VoiceWidgetConfigActivity extends Activity {
     private LinearLayout.LayoutParams stepParams() {
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, Graphite.dp(this, 64), 1f);
         params.topMargin = Graphite.dp(this, 12);
-        params.rightMargin = Graphite.dp(this, 8);
+        params.setMarginEnd(Graphite.dp(this, 8));
         return params;
     }
 

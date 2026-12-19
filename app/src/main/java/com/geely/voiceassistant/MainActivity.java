@@ -47,7 +47,6 @@ public final class MainActivity extends Activity {
         modules.setOrientation(LinearLayout.VERTICAL);
         page.addView(modules);
         requestNeeded();
-        startServiceSafe();
     }
 
     @Override
@@ -120,12 +119,11 @@ public final class MainActivity extends Activity {
             requestNeeded();
             return;
         }
-        Intent intent = new Intent(this, AssistantService.class);
-        intent.setAction(AssistantService.ACTION_LISTEN);
-        startForegroundService(intent);
+        AssistantService.startIfAllowed(this, AssistantService.ACTION_LISTEN);
     }
 
     private void startServiceSafe() {
+        BootReceiver.clearPrompt(this);
         AssistantService.startIfAllowed(this);
     }
 

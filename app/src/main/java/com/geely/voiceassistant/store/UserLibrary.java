@@ -237,8 +237,6 @@ public final class UserLibrary {
                     editor.putBoolean(key, (Boolean) value);
                 } else if (value instanceof Integer) {
                     editor.putInt(key, (Integer) value);
-                } else if (value instanceof Long) {
-                    editor.putLong(key, (Long) value);
                 } else if (value instanceof JSONArray) {
                     java.util.LinkedHashSet<String> set = new java.util.LinkedHashSet<String>();
                     JSONArray array = (JSONArray) value;
@@ -250,29 +248,16 @@ public final class UserLibrary {
                     editor.putString(key, String.valueOf(value));
                 }
             }
-            editor.commit();
+            if (!editor.commit()) {
+                throw new IllegalStateException("Settings write failed");
+            }
         }
-        if (root.has("scripts")) {
-            writeArray("scripts.json", root.optJSONArray("scripts"));
-        }
-        if (root.has("shortcuts")) {
-            writeArray("shortcuts.json", root.optJSONArray("shortcuts"));
-        }
-        if (root.has("bookmarks")) {
-            writeArray("bookmarks.json", root.optJSONArray("bookmarks"));
-        }
-        if (root.has("synonyms")) {
-            writeArray("synonyms.json", root.optJSONArray("synonyms"));
-        }
-        JSONObject addresses = root.optJSONObject("addresses");
-        if (addresses != null) {
-            write("addresses.json", addresses.toString());
+        for (String key : new String[] {"scripts", "shortcuts", "bookmarks", "synonyms", "addresses"}) {
+            if (root.has(key) && !AtomicFiles.write(new File(dir, key + ".json"), root.opt(key).toString())) {
+                throw new IllegalStateException("Backup write failed for " + key);
+            }
         }
         return true;
-    }
-
-    private void writeArray(String name, JSONArray array) {
-        write(name, array == null ? "[]" : array.toString());
     }
 
     private JSONArray readArray(String name) {

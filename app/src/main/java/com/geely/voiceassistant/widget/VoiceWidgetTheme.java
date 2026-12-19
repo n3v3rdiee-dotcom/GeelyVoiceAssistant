@@ -59,10 +59,12 @@ final class VoiceWidgetTheme {
     }
 
     Bitmap cardBitmap(Context context, int widthPx, int heightPx) {
-        int width = Math.max(2, widthPx);
-        int height = Math.max(2, heightPx);
+        // RemoteViews crosses Binder. Limit the bitmap even for an oversized host.
+        float scale = Math.min(1f, 1024f / Math.max(1, Math.max(widthPx, heightPx)));
+        int width = Math.max(2, Math.round(widthPx * scale));
+        int height = Math.max(2, Math.round(heightPx * scale));
         float density = context.getResources().getDisplayMetrics().density;
-        float radius = Math.max(0, radiusDp) * density;
+        float radius = Math.max(0, radiusDp) * density * scale;
         Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(bitmap);
         Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);

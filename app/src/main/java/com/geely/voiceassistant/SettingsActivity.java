@@ -131,6 +131,11 @@ public final class SettingsActivity extends Activity {
         service.addView(Graphite.text(this, "Сервис", 20, Graphite.TEXT, true));
         service.addView(Graphite.toggle(this, "Запускать после загрузки", settings.autostart(),
                 (b, checked) -> settings.setAutostart(checked)));
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            service.addView(Graphite.text(this,
+                    "Если система ограничит доступ к микрофону, откройте помощник из уведомления.",
+                    14, Graphite.MUTED, false));
+        }
         service.addView(Graphite.button(this, "Приложения по умолчанию",
                 v -> startActivity(new Intent(this, AppDefaultsActivity.class))));
         page.addView(service);
@@ -173,7 +178,7 @@ public final class SettingsActivity extends Activity {
         bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
                 int next = min + progress;
-                caption.setText(label + ": " + next);
+                caption.setText(getString(R.string.setting_value, label, next));
                 if (fromUser) {
                     sink.set(next);
                 }
@@ -274,6 +279,9 @@ public final class SettingsActivity extends Activity {
         byte[] buffer = new byte[4096];
         int read;
         while ((read = input.read(buffer)) != -1) {
+            if (output.size() + read > 8 * 1024 * 1024) {
+                throw new java.io.IOException("Backup exceeds 8 MiB");
+            }
             output.write(buffer, 0, read);
         }
         return output.toString(StandardCharsets.UTF_8.name());

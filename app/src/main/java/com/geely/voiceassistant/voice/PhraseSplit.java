@@ -3,9 +3,13 @@ package com.geely.voiceassistant.voice;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.regex.Pattern;
 
 /** Splits one utterance into at most five commands. */
 public final class PhraseSplit {
+    private static final Pattern PUNCTUATION = Pattern.compile("[^\\p{L}\\p{N}\\s]");
+    private static final Pattern SPACES = Pattern.compile("\\s+");
+
     private PhraseSplit() {
     }
 
@@ -13,11 +17,8 @@ public final class PhraseSplit {
         if (text == null) {
             return "";
         }
-        return text.toLowerCase(Locale.ROOT)
-                .replace('ё', 'е')
-                .replaceAll("[^\\p{L}\\p{N}\\s]", " ")
-                .replaceAll("\\s+", " ")
-                .trim();
+        String lower = text.toLowerCase(Locale.ROOT).replace('ё', 'е');
+        return SPACES.matcher(PUNCTUATION.matcher(lower).replaceAll(" ")).replaceAll(" ").trim();
     }
 
     public static List<String> split(String text) {

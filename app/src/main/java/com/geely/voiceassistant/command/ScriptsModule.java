@@ -35,6 +35,9 @@ public final class ScriptsModule implements CommandModule {
             }
             String last = "Скрипт выполнен";
             for (String step : script.steps) {
+                if (router != null && router.cancelled()) {
+                    return CommandResult.fail("Отменено");
+                }
                 last = runStep(step);
             }
             return CommandResult.ok(last, "Готово");

@@ -15,6 +15,10 @@ public final class ShareAddressActivity extends Activity {
         String text = extract(getIntent());
         LinearLayout page = Graphite.page(this, "Сохранить адрес");
         page.addView(Graphite.text(this, text.isEmpty() ? "Адрес не найден" : text, 16, Graphite.TEXT, false));
+        if (text.isEmpty()) {
+            page.addView(Graphite.button(this, "Закрыть", v -> finish()));
+            return;
+        }
         UserLibrary library = new UserLibrary(this);
         page.addView(Graphite.button(this, "Это дом", v -> {
             library.saveAddress(true, text);
@@ -36,7 +40,7 @@ public final class ShareAddressActivity extends Activity {
             return shared == null ? "" : shared;
         }
         Uri data = intent.getData();
-        if (data == null) {
+        if (data == null || !data.isHierarchical()) {
             return "";
         }
         String query = data.getQueryParameter("text");

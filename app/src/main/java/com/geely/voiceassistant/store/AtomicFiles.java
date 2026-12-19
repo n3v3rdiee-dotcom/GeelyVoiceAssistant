@@ -2,6 +2,8 @@ package com.geely.voiceassistant.store;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.nio.charset.StandardCharsets;
 
 /** Writes a file through a neighbour temp file so a failed write leaves the previous file. */
@@ -9,7 +11,7 @@ public final class AtomicFiles {
     private AtomicFiles() {
     }
 
-    public static boolean write(File file, String text) {
+    public static synchronized boolean write(File file, String text) {
         if (file == null) {
             return false;
         }
@@ -18,7 +20,6 @@ public final class AtomicFiles {
             return false;
         }
         File temp = new File(parent, file.getName() + ".tmp");
-        File backup = new File(parent, file.getName() + ".bak");
         try (FileOutputStream output = new FileOutputStream(temp)) {
             output.write((text == null ? "" : text).getBytes(StandardCharsets.UTF_8));
             output.getFD().sync();
@@ -26,21 +27,14 @@ public final class AtomicFiles {
             temp.delete();
             return false;
         }
-        if (file.exists()) {
-            backup.delete();
-            if (!file.renameTo(backup)) {
-                temp.delete();
-                return false;
-            }
-        }
-        if (!temp.renameTo(file)) {
-            if (backup.exists()) {
-                backup.renameTo(file);
-            }
+        try {
+            // Both paths are siblings. A crash must never leave the destination missing.
+            Files.move(temp.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE,
+                    StandardCopyOption.REPLACE_EXISTING);
+            return true;
+        } catch (Exception error) {
             temp.delete();
             return false;
         }
-        backup.delete();
-        return true;
     }
 }

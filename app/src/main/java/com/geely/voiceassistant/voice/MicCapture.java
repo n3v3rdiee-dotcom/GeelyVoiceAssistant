@@ -1,6 +1,7 @@
 package com.geely.voiceassistant.voice;
 
 import android.content.Context;
+import com.geely.voiceassistant.BuildConfig;
 import android.media.AudioFormat;
 import android.media.AudioRecord;
 import android.media.MediaRecorder;
@@ -24,7 +25,7 @@ public final class MicCapture {
     private String failure = "";
     private MicLevel lastLevel = new MicLevel(0, 0, true);
     private PcmStats lastStats = new PcmStats(0, 0, 0, 0, 0);
-    private final PcmRing ring = new PcmRing(16000 * 3);
+    private final PcmRing ring = BuildConfig.DEBUG ? new PcmRing(16000 * 3) : null;
 
     public boolean open(boolean noise, boolean echo) {
         if (recording()) {
@@ -113,7 +114,9 @@ public final class MicCapture {
         }
         lastLevel = MicLevel.of(buffer, read);
         lastStats = PcmStats.of(buffer, read);
-        ring.add(buffer, read);
+        if (ring != null) {
+            ring.add(buffer, read);
+        }
         if (lastLevel.zero) {
             zeroBuffers++;
         }
@@ -145,6 +148,7 @@ public final class MicCapture {
         }
         reopenedThisSilence = true;
         Log.i(TAG, "reopening cabin mic after silence");
+        close();
         return open(noise, echo);
     }
 
@@ -180,7 +184,7 @@ public final class MicCapture {
     }
 
     public short[] recentPcm() {
-        return ring.copy();
+        return ring == null ? new short[0] : ring.copy();
     }
 
     public String diagnostic(String partial, boolean wakeMatch) {

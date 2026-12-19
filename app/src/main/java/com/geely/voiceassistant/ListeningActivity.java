@@ -25,7 +25,9 @@ public final class ListeningActivity extends Activity {
     private final BroadcastReceiver stopReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
-            finish();
+            if (!AssistantService.sessionLive()) {
+                finish();
+            }
         }
     };
     private boolean receiverRegistered;
@@ -44,8 +46,11 @@ public final class ListeningActivity extends Activity {
             finish();
             return;
         }
-        startListen();
-        if (VoiceWidgetProvider.isOnHome(this)) {
+        if (savedInstanceState == null && requestsListen(intent)) {
+            startListen();
+        }
+        if (VoiceWidgetProvider.isOnHome(this)
+                || (!requestsListen(intent) && !AssistantService.sessionLive())) {
             finish();
             return;
         }
@@ -73,8 +78,16 @@ public final class ListeningActivity extends Activity {
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
-        startListen();
+        setIntent(intent);
+        if (requestsListen(intent)) {
+            startListen();
+        }
         closeIfIdle();
+    }
+
+    static boolean requestsListen(Intent intent) {
+        String action = intent == null ? null : intent.getAction();
+        return Actions.LISTEN.equals(action) || Intent.ACTION_VOICE_COMMAND.equals(action);
     }
 
     private void prepareWindow() {
@@ -84,10 +97,8 @@ public final class ListeningActivity extends Activity {
         window.addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL);
         window.setLayout(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT);
         window.setGravity(Gravity.CENTER);
-        if (Build.VERSION.SDK_INT >= 21) {
-            window.setStatusBarColor(Color.TRANSPARENT);
-            window.setNavigationBarColor(Color.TRANSPARENT);
-        }
+        window.setStatusBarColor(Color.TRANSPARENT);
+        window.setNavigationBarColor(Color.TRANSPARENT);
         View decor = window.getDecorView();
         decor.setBackgroundColor(Color.TRANSPARENT);
         decor.setPadding(0, 0, 0, 0);
@@ -121,7 +132,7 @@ public final class ListeningActivity extends Activity {
         dot.setBackground(mark);
         int size = Graphite.dp(this, 12);
         LinearLayout.LayoutParams dotParams = new LinearLayout.LayoutParams(size, size);
-        dotParams.rightMargin = Graphite.dp(this, 8);
+        dotParams.setMarginEnd(Graphite.dp(this, 8));
         pill.addView(dot, dotParams);
         pill.addView(Graphite.text(this, getString(R.string.listening), 16, Graphite.TEXT, true));
         root.addView(pill);
@@ -133,12 +144,7 @@ public final class ListeningActivity extends Activity {
                 != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             return;
         }
-        Intent service = new Intent(this, AssistantService.class);
-        service.setAction(AssistantService.ACTION_LISTEN);
-        try {
-            startForegroundService(service);
-        } catch (RuntimeException ignored) {
-        }
+        AssistantService.startIfAllowed(this, AssistantService.ACTION_LISTEN);
     }
 
     @SuppressLint("UnspecifiedRegisterReceiverFlag")

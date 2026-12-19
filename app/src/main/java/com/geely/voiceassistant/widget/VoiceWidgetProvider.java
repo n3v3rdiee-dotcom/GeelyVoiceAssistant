@@ -12,7 +12,7 @@ import android.util.TypedValue;
 import android.widget.RemoteViews;
 import com.geely.voiceassistant.Actions;
 import com.geely.voiceassistant.AssistantState;
-import com.geely.voiceassistant.ListeningActivity;
+import com.geely.voiceassistant.AssistantService;
 import com.geely.voiceassistant.R;
 import com.geely.voiceassistant.store.SettingsStore;
 
@@ -62,10 +62,7 @@ public class VoiceWidgetProvider extends AppWidgetProvider {
         }
         VoiceWidgetVisibility.refreshUnderVoice();
         Boolean onScreen = VoiceWidgetVisibility.widgetOnScreen();
-        if (Boolean.TRUE.equals(onScreen)) {
-            return true;
-        }
-        return VoiceWidgetVisibility.launcherUnderVoice();
+        return onScreen != null ? onScreen : VoiceWidgetVisibility.launcherUnderVoice();
     }
 
     public static boolean isBound(Context context) {
@@ -75,14 +72,6 @@ public class VoiceWidgetProvider extends AppWidgetProvider {
         int[] ids = AppWidgetManager.getInstance(context)
                 .getAppWidgetIds(new ComponentName(context, VoiceWidgetProvider.class));
         return ids != null && ids.length > 0;
-    }
-
-    public static void setAssistantActive(Context context, boolean active) {
-        if (context == null) {
-            return;
-        }
-        Context app = context.getApplicationContext();
-        refresh(app);
     }
 
     public static void refresh(Context context) {
@@ -96,7 +85,11 @@ public class VoiceWidgetProvider extends AppWidgetProvider {
             return;
         }
         for (int widgetId : ids) {
-            manager.updateAppWidget(widgetId, views(app, manager.getAppWidgetOptions(widgetId)));
+            try {
+                manager.updateAppWidget(widgetId, views(app, manager.getAppWidgetOptions(widgetId)));
+            } catch (RuntimeException error) {
+                android.util.Log.w("GvaWidget", "Widget update failed", error);
+            }
         }
     }
 
@@ -130,10 +123,10 @@ public class VoiceWidgetProvider extends AppWidgetProvider {
         boolean listening = AssistantState.snapshot().listening;
         views.setViewVisibility(R.id.voiceWidgetMic, listening ? android.view.View.GONE : android.view.View.VISIBLE);
         views.setViewVisibility(R.id.voiceWidgetListen, listening ? android.view.View.VISIBLE : android.view.View.GONE);
-        Intent intent = new Intent(context, ListeningActivity.class);
-        intent.setAction(Actions.LISTEN);
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-        PendingIntent click = PendingIntent.getActivity(
+        // A tap proves the card is visible even without accessibility access.
+        Intent intent = new Intent(context, AssistantService.class);
+        intent.setAction(AssistantService.ACTION_WIDGET_LISTEN);
+        PendingIntent click = PendingIntent.getForegroundService(
                 context,
                 0,
                 intent,
@@ -152,7 +145,7 @@ public class VoiceWidgetProvider extends AppWidgetProvider {
             return fallback;
         }
         int value = options.getInt(key, 0);
-        return value > 0 ? value : fallback;
+        return value > 0 ? Math.min(value, 2048) : fallback;
     }
 
     private static int dp(Context context, int value) {

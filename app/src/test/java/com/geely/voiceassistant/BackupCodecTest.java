@@ -8,6 +8,24 @@ import org.junit.Test;
 
 public class BackupCodecTest {
     @Test
+    public void malformedPreferenceTypesCannotReachSharedPreferences() throws Exception {
+        JSONObject root = new JSONObject().put("format", BackupCodec.FORMAT).put("version", 1);
+        for (String key : new String[] {"wake_enabled", "module_car", "phonebook_profile",
+                "listen_timeout_ms", "disabled_functions", "wake_phrase", "default_app_player"}) {
+            root.put("settings", new JSONObject().put(key, new JSONObject()));
+            Assert.assertFalse(key, BackupCodec.valid(root));
+        }
+        JSONObject prefs = new JSONObject().put("disabled_functions", new JSONArray().put(3));
+        root.put("settings", prefs);
+        Assert.assertFalse(BackupCodec.valid(root));
+        prefs.put("disabled_functions", new JSONArray().put("climate"));
+        prefs.put("module_order", "player,car").put("module_car", false).put("result_delay_ms", 0);
+        Assert.assertTrue(BackupCodec.valid(root));
+        prefs.put("result_delay_ms", 4294967296L);
+        Assert.assertFalse(BackupCodec.valid(root));
+    }
+
+    @Test
     public void damagedBackupIsRejected() throws Exception {
         Assert.assertFalse(BackupCodec.valid(null));
         Assert.assertFalse(BackupCodec.valid(new JSONObject("{\"format\":\"other\",\"version\":1}")));

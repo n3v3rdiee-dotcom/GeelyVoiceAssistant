@@ -52,7 +52,12 @@ final class SherpaEngine implements SpeechEngine {
             OnlineRecognizerConfig config = new OnlineRecognizerConfig();
             config.setFeatConfig(features);
             config.setModelConfig(model);
-            config.setEndpointConfig(new EndpointConfig());
+            EndpointConfig endpoints = new EndpointConfig();
+            // Do not cut the first word when a new phrase starts near a silence boundary.
+            // Rule 3 still bounds an empty stream to 20 s.
+            endpoints.getRule1().setMustContainNonSilence(true);
+            endpoints.getRule2().setMinTrailingSilence(0.85f);
+            config.setEndpointConfig(endpoints);
             config.setEnableEndpoint(true);
             config.setDecodingMethod("greedy_search");
 

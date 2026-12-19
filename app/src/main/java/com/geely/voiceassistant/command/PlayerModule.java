@@ -11,12 +11,16 @@ import com.geely.voiceassistant.store.SettingsStore;
 import com.geely.voiceassistant.voice.PhraseSplit;
 import java.util.Arrays;
 import java.util.List;
+import java.util.function.Consumer;
 
 public final class PlayerModule implements CommandModule {
     private final Context context;
     private final SettingsStore settings;
 
-    public PlayerModule(Context context, SettingsStore settings) {
+    private final Consumer<MediaController> playbackChanged;
+
+    public PlayerModule(Context context, SettingsStore settings, Consumer<MediaController> playbackChanged) {
+        this.playbackChanged = playbackChanged;
         this.context = context.getApplicationContext();
         this.settings = settings;
     }
@@ -38,22 +42,26 @@ public final class PlayerModule implements CommandModule {
             }
             return CommandResult.fail("Плеер не найден");
         }
-        MediaController controller = active();
         if (text.equals("пауза") || text.equals("останови музыку")) {
+            MediaController controller = active();
             if (controller == null) {
                 return CommandResult.fail("Сейчас нечего ставить на паузу");
             }
             controller.getTransportControls().pause();
+            playbackChanged.accept(controller);
             return CommandResult.ok("Пауза", "Пауза");
         }
         if (text.equals("продолжи") || text.equals("играй")) {
+            MediaController controller = active();
             if (controller == null) {
                 return CommandResult.fail("Плеер не найден");
             }
             controller.getTransportControls().play();
+            playbackChanged.accept(controller);
             return CommandResult.ok("Продолжаю", "Играет");
         }
         if (text.equals("следующий трек") || text.equals("дальше")) {
+            MediaController controller = active();
             if (controller == null) {
                 return CommandResult.fail("Плеер не найден");
             }
@@ -61,6 +69,7 @@ public final class PlayerModule implements CommandModule {
             return CommandResult.ok("Следующий трек", "Дальше");
         }
         if (text.equals("предыдущий трек") || text.equals("назад трек")) {
+            MediaController controller = active();
             if (controller == null) {
                 return CommandResult.fail("Плеер не найден");
             }

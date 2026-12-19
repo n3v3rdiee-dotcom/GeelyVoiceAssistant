@@ -1,6 +1,6 @@
 package com.geely.voiceassistant.voice;
 
-/** Last few seconds of 16 kHz mono capture. Used only to inspect the live microphone. */
+/** Bounded mono PCM history for stream handoff or debug capture. */
 public final class PcmRing {
     private final short[] data;
     private int next;
@@ -22,6 +22,12 @@ public final class PcmRing {
                 filled++;
             }
         }
+    }
+
+    public synchronized void clear() {
+        java.util.Arrays.fill(data, (short) 0);
+        filled = 0;
+        next = 0;
     }
 
     public synchronized short[] copy() {

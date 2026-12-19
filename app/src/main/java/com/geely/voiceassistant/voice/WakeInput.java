@@ -1,0 +1,61 @@
+package com.geely.voiceassistant.voice;
+
+import com.geely.voiceassistant.speech.SpeechEngine;
+
+/** Worker-only input history. Never sends audio across calls or listening sessions. */
+public final class WakeInput {
+    private static final int RATE = 16000;
+    private static final int MAX_STREAM = RATE * 20;
+    private static final int SILENCE_PEAK = 16;
+    private final PcmRing history = new PcmRing(RATE * 3 / 2);
+    private int sent;
+    private boolean buffered;
+
+    public boolean hasAudio() {
+        return buffered;
+    }
+
+    public boolean accept(SpeechEngine engine, short[] audio, int count) {
+        history.add(audio, count);
+        buffered = true;
+        if (sent == 0) {
+            // Skip only leading digital silence. Keep the onset, including quiet consonants.
+            boolean quiet = true;
+            for (int i = 0; i < count; i++) {
+                if (Math.abs((int) audio[i]) > SILENCE_PEAK) {
+                    quiet = false;
+                    break;
+                }
+            }
+            if (quiet) {
+                return false;
+            }
+            short[] beginning = history.copy();
+            engine.accept(beginning, beginning.length);
+            sent = beginning.length;
+        } else {
+            // Trailing silence is needed for endpoint detection.
+            engine.accept(audio, count);
+            sent += count;
+        }
+        return true;
+    }
+
+    /** finishUtterance has already created a fresh native stream. */
+    public void finish(boolean matched) {
+        if (!matched && sent >= MAX_STREAM) {
+            // A word may straddle the forced 20 s boundary. Replay the tail once.
+            sent = 0;
+        } else {
+            clear();
+        }
+    }
+
+    public void clear() {
+        if (buffered) {
+            history.clear();
+        }
+        buffered = false;
+        sent = 0;
+    }
+}

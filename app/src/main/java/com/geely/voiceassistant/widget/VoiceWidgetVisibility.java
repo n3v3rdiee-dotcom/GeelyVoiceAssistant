@@ -5,6 +5,7 @@ import android.graphics.Rect;
 import android.os.SystemClock;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
+import java.lang.ref.WeakReference;
 import java.util.List;
 
 /** Whether the voice card is actually on screen. A bound id only means the launcher still holds it. */
@@ -15,7 +16,7 @@ public final class VoiceWidgetVisibility {
     private static final String LAUNCHER_PACKAGE = "com.geely.atlaslauncher";
     private static final String APP_PACKAGE = "com.geely.voiceassistant";
 
-    private static AccessibilityService service;
+    private static WeakReference<AccessibilityService> service = new WeakReference<>(null);
     private static String underPackage;
     private static String underClass;
     private static boolean voiceOverlay;
@@ -27,12 +28,15 @@ public final class VoiceWidgetVisibility {
     }
 
     public static void attach(AccessibilityService accessibilityService) {
-        service = accessibilityService;
+        service = new WeakReference<>(accessibilityService);
     }
 
     public static void detach(AccessibilityService accessibilityService) {
-        if (service == accessibilityService) {
-            service = null;
+        if (service.get() == accessibilityService) {
+            service.clear();
+            cachedWidgetOnScreen = null;
+            underPackage = null;
+            underClass = null;
         }
     }
 
@@ -62,7 +66,7 @@ public final class VoiceWidgetVisibility {
     }
 
     public static void refreshUnderVoice() {
-        AccessibilityService current = service;
+        AccessibilityService current = service.get();
         if (current == null) {
             return;
         }
@@ -177,7 +181,7 @@ public final class VoiceWidgetVisibility {
     }
 
     public static Boolean widgetOnScreen() {
-        AccessibilityService current = service;
+        AccessibilityService current = service.get();
         if (current == null) {
             return null;
         }
@@ -208,7 +212,8 @@ public final class VoiceWidgetVisibility {
                     continue;
                 }
                 scanned = true;
-                if (containsVisibleWidget(root)) {
+                if (LAUNCHER_PACKAGE.equals(String.valueOf(root.getPackageName()))
+                        && containsVisibleWidget(root)) {
                     cachedWidgetOnScreen = Boolean.TRUE;
                     return Boolean.TRUE;
                 }

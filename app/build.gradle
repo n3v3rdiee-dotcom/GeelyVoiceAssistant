@@ -4,12 +4,12 @@ plugins {
 
 android {
     namespace = "com.geely.voiceassistant"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.geely.voiceassistant"
         minSdk = 28
-        targetSdk = 35
+        targetSdk = 36
         versionCode = 1
         versionName = "0.1-beta"
         ndk {
@@ -17,8 +17,23 @@ android {
         }
     }
 
+    def releaseStore = providers.environmentVariable("GVA_KEYSTORE").orNull
+    if (releaseStore) {
+        signingConfigs {
+            production {
+                storeFile = file(releaseStore)
+                storePassword = providers.environmentVariable("GVA_STORE_PASSWORD").get()
+                keyAlias = providers.environmentVariable("GVA_KEY_ALIAS").get()
+                keyPassword = providers.environmentVariable("GVA_KEY_PASSWORD").get()
+            }
+        }
+    }
+
     buildTypes {
         release {
+            if (releaseStore) {
+                signingConfig = signingConfigs.production
+            }
             minifyEnabled false
         }
         debug {
@@ -55,7 +70,7 @@ android {
 
 dependencies {
     implementation files("libs/sherpa-onnx-2.0.4.aar")
-    implementation "org.jetbrains.kotlin:kotlin-stdlib:1.9.24"
+    implementation "org.jetbrains.kotlin:kotlin-stdlib:2.2.0"
     testImplementation "junit:junit:4.13.2"
     testImplementation "org.json:json:20240303"
 }

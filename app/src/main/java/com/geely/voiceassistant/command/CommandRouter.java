@@ -1,6 +1,7 @@
 package com.geely.voiceassistant.command;
 
 import android.content.Context;
+import android.media.session.MediaController;
 import android.util.Log;
 import com.geely.voiceassistant.BuildConfig;
 import com.geely.voiceassistant.SpeechLog;
@@ -12,24 +13,33 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 
 /** Scripts and shortcuts answer first. Screens never call this during layout. */
 public final class CommandRouter {
     private static final String TAG = "GvaRouter";
 
     private final SettingsStore settings;
+    private final BooleanSupplier cancelled;
     private final Map<String, CommandModule> modules = new LinkedHashMap<String, CommandModule>();
     private final ScriptsModule scripts;
     private final ShortcutsModule shortcuts;
 
     public CommandRouter(Context context, SettingsStore settings, UserLibrary library, CarAdapter car) {
+        this(context, settings, library, car, () -> false, player -> { });
+    }
+
+    public CommandRouter(Context context, SettingsStore settings, UserLibrary library, CarAdapter car,
+            BooleanSupplier cancelled, Consumer<MediaController> playbackChanged) {
+        this.cancelled = cancelled;
         this.settings = settings;
         scripts = new ScriptsModule(context, library);
         shortcuts = new ShortcutsModule(context, library);
         modules.put("car", new CarModule(context, settings, car));
         modules.put("calls", new CallsModule(context, settings, library));
         modules.put("browser", new BrowserModule(context, settings, library));
-        modules.put("player", new PlayerModule(context, settings));
+        modules.put("player", new PlayerModule(context, settings, playbackChanged));
         modules.put("navigation", new NavigationModule(context, settings));
         modules.put("yandex", new YandexModule(context, library));
         modules.put("scripts", scripts);
@@ -58,29 +68,31 @@ public final class CommandRouter {
             phrases.add(wakePhrase);
         }
         for (CommandModule module : modules.values()) {
-            phrases.addAll(module.vocabulary());
+            if (settings.moduleEnabled(module.id())) {
+                phrases.addAll(module.vocabulary());
+            }
         }
         return phrases;
     }
 
     public CommandResult route(String phrase, boolean nested) {
         if (!nested) {
-            CommandResult script = scripts.handle(phrase);
+            CommandResult script = dispatch(scripts, phrase);
             if (script.handled) {
-                return disabledOr(script, "scripts");
+                return script;
             }
-            CommandResult shortcut = shortcuts.handle(phrase);
+            CommandResult shortcut = dispatch(shortcuts, phrase);
             if (shortcut.handled) {
-                return disabledOr(shortcut, "shortcuts");
+                return shortcut;
             }
         }
         for (CommandModule module : modules.values()) {
             if (module == scripts || module == shortcuts) {
                 continue;
             }
-            CommandResult result = module.handle(phrase);
+            CommandResult result = dispatch(module, phrase);
             if (result.handled) {
-                return disabledOr(result, module.id());
+                return result;
             }
         }
         Log.i(TAG, "no module for phrase");
@@ -99,6 +111,9 @@ public final class CommandRouter {
         StringBuilder spoken = new StringBuilder();
         boolean recognized = false;
         for (int i = 0; i < commands.size(); i++) {
+            if (cancelled()) {
+                break;
+            }
             CommandResult result = route(commands.get(i), false);
             if (result.handled && !"Команда не распознана".equals(result.speech)) {
                 recognized = true;
@@ -113,7 +128,12 @@ public final class CommandRouter {
             }
             if (i + 1 < commands.size() && settings.commandGapMs() > 0) {
                 try {
-                    Thread.sleep(settings.commandGapMs());
+                    int remaining = settings.commandGapMs();
+                    while (!cancelled() && remaining > 0) {
+                        int delay = Math.min(remaining, 50);
+                        Thread.sleep(delay);
+                        remaining -= delay;
+                    }
                 } catch (InterruptedException interrupted) {
                     Thread.currentThread().interrupt();
                     break;
@@ -133,13 +153,28 @@ public final class CommandRouter {
         }
     }
 
-    private CommandResult disabledOr(CommandResult result, String moduleId) {
-        if (!settings.moduleEnabled(moduleId) && !"yandex".equals(moduleId)) {
-            return CommandResult.fail("Модуль выключен");
+    boolean cancelled() {
+        return cancelled.getAsBoolean() || Thread.currentThread().isInterrupted();
+    }
+
+    private CommandResult dispatch(CommandModule module, String phrase) {
+        if (cancelled()) {
+            return CommandResult.fail("Отменено");
         }
-        if ("yandex".equals(moduleId) && !settings.moduleEnabled("yandex")) {
-            return CommandResult.fail("Модуль выключен");
+        return dispatchIfEnabled(module, phrase, settings.moduleEnabled(module.id()));
+    }
+
+    static CommandResult dispatchIfEnabled(CommandModule module, String phrase, boolean enabled) {
+        if (enabled) {
+            return module.handle(phrase);
         }
-        return result;
+        // A disabled exact match still owns its phrase, especially a custom shortcut.
+        String normalized = PhraseSplit.normalize(phrase);
+        for (String entry : module.vocabulary()) {
+            if (normalized.equals(PhraseSplit.normalize(entry))) {
+                return CommandResult.fail("Модуль выключен");
+            }
+        }
+        return CommandResult.miss();
     }
 }

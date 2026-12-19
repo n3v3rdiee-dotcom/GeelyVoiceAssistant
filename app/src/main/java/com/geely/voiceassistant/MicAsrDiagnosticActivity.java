@@ -8,6 +8,7 @@ import android.os.Looper;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import com.geely.voiceassistant.speech.WavProof;
+import com.geely.voiceassistant.store.SettingsStore;
 import com.geely.voiceassistant.ui.Graphite;
 import com.geely.voiceassistant.voice.VoiceChain;
 import com.geely.voiceassistant.voice.WavPcm;
@@ -40,10 +41,12 @@ public final class MicAsrDiagnosticActivity extends Activity {
     private TextView chain;
     private TextView proof;
     private boolean proving;
+    private SettingsStore settings;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        settings = new SettingsStore(this);
         LinearLayout page = Graphite.page(this, "Диагностика микрофона");
         page.addView(Graphite.button(this, "Назад", v -> finish()));
         chain = Graphite.text(this, "", 16, Graphite.TEXT, false);
@@ -86,7 +89,7 @@ public final class MicAsrDiagnosticActivity extends Activity {
         VoiceChain.Snapshot snapshot = VoiceChain.snapshot();
         AssistantState.Snapshot state = AssistantState.snapshot();
         StringBuilder text = new StringBuilder();
-        text.append(state.screenLine(true, "привет джилли")).append('\n');
+        text.append(state.screenLine(settings.wakeEnabled(), settings.wakePhrase())).append('\n');
         text.append("поток: ").append(snapshot.workerAlive ? "работает" : "остановлен").append('\n');
         text.append("модель: ").append(snapshot.modelLoaded ? "загружена" : "не загружена").append('\n');
         text.append("движок: ").append(snapshot.engineStatus).append('\n');
@@ -125,7 +128,7 @@ public final class MicAsrDiagnosticActivity extends Activity {
             return;
         }
         proving = true;
-        proof.setText("Проверяю WAV…");
+        proof.setText(R.string.checking_wav);
         new Thread(() -> {
             String report;
             try {
@@ -159,7 +162,7 @@ public final class MicAsrDiagnosticActivity extends Activity {
         try {
             startForegroundService(new Intent(this, AssistantService.class).setAction(AssistantService.ACTION_DUMP));
         } catch (RuntimeException error) {
-            proof.setText("Дамп не запущен: " + error.getMessage());
+            proof.setText(getString(R.string.dump_failed, error.getMessage()));
             proving = false;
             return;
         }
@@ -188,7 +191,8 @@ public final class MicAsrDiagnosticActivity extends Activity {
             main.post(() -> {
                 String previous = proof.getText() == null ? "" : proof.getText().toString();
                 if (previous.startsWith("Проверяю WAV") || previous.contains("модель=")) {
-                    proof.setText(previous + "\n" + shown);
+                    proof.append("\n");
+                    proof.append(shown);
                 } else {
                     proof.setText(shown);
                 }
@@ -210,7 +214,7 @@ public final class MicAsrDiagnosticActivity extends Activity {
             }
             startForegroundService(intent);
         } catch (RuntimeException error) {
-            proof.setText("Живая цепочка не запущена: " + error.getMessage());
+            proof.setText(getString(R.string.chain_failed, error.getMessage()));
         }
     }
 

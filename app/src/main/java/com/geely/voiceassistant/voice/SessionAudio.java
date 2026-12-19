@@ -10,7 +10,6 @@ import android.view.KeyEvent;
 import android.media.session.MediaController;
 import android.media.session.MediaSessionManager;
 import android.media.session.PlaybackState;
-import android.os.Build;
 import android.util.Log;
 import com.geely.voiceassistant.MediaListenerService;
 import com.geely.voiceassistant.store.SettingsStore;
@@ -55,6 +54,12 @@ public final class SessionAudio {
         Log.i(TAG, "other audio held mode=" + mode);
     }
 
+    /** Explicit playback commands override our temporary pause for that player. */
+    public synchronized void playbackChanged(MediaController player) {
+        paused.removeIf(controller -> controller.getSessionToken().equals(player.getSessionToken()));
+        mediaKeyPaused = false;
+    }
+
     public synchronized void end() {
         if (!held && focusRequest == null && paused.isEmpty()) {
             return;
@@ -79,14 +84,12 @@ public final class SessionAudio {
             int gain = exclusive
                     ? AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
                     : AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK;
-            if (Build.VERSION.SDK_INT >= 26) {
-                focusRequest = new AudioFocusRequest.Builder(gain)
-                        .setAudioAttributes(attributes)
-                        .setOnAudioFocusChangeListener(change -> { })
-                        .build();
-                audio.requestAudioFocus(focusRequest);
-            } else {
-                audio.requestAudioFocus(null, AudioManager.STREAM_MUSIC, gain);
+            AudioFocusRequest request = new AudioFocusRequest.Builder(gain)
+                    .setAudioAttributes(attributes)
+                    .setOnAudioFocusChangeListener(change -> { })
+                    .build();
+            if (audio.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+                focusRequest = request;
             }
         } catch (RuntimeException error) {
             Log.w(TAG, "audio focus request failed", error);
@@ -95,10 +98,8 @@ public final class SessionAudio {
 
     private void abandonFocus() {
         try {
-            if (Build.VERSION.SDK_INT >= 26 && focusRequest != null) {
+            if (focusRequest != null) {
                 audio.abandonAudioFocusRequest(focusRequest);
-            } else if (audio != null) {
-                audio.abandonAudioFocus(null);
             }
         } catch (RuntimeException error) {
             Log.w(TAG, "audio focus abandon failed", error);

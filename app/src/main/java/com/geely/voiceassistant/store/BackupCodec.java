@@ -42,7 +42,7 @@ public final class BackupCodec {
         if (root.optInt("version", -1) != VERSION) {
             return false;
         }
-        if (root.has("settings") && root.optJSONObject("settings") == null) {
+        if (root.has("settings") && !validSettings(root.optJSONObject("settings"))) {
             return false;
         }
         if (!arrayOrAbsent(root, "scripts")
@@ -58,6 +58,46 @@ public final class BackupCodec {
                 && objectsIn(root.optJSONArray("shortcuts"))
                 && objectsIn(root.optJSONArray("bookmarks"))
                 && objectsIn(root.optJSONArray("synonyms"));
+    }
+
+    private static boolean validSettings(JSONObject settings) {
+        if (settings == null) {
+            return false;
+        }
+        Iterator<String> keys = settings.keys();
+        while (keys.hasNext()) {
+            String key = keys.next();
+            if (!allowedKey(key)) {
+                continue;
+            }
+            Object value = settings.opt(key);
+            if (key.equals("disabled_functions")) {
+                if (!(value instanceof JSONArray)) {
+                    return false;
+                }
+                JSONArray items = (JSONArray) value;
+                for (int i = 0; i < items.length(); i++) {
+                    if (!(items.opt(i) instanceof String)) {
+                        return false;
+                    }
+                }
+            } else if (key.equals("listen_timeout_ms") || key.equals("result_delay_ms")
+                    || key.equals("command_gap_ms")
+                    || key.equals("phonebook_profile")) {
+                if (!(value instanceof Integer)) {
+                    return false;
+                }
+            } else if (key.equals("wake_phrase") || key.equals("other_audio_mode")
+                    || key.equals("last_result") || key.equals("car_model")
+                    || key.equals("module_order") || key.startsWith("default_app_")) {
+                if (!(value instanceof String)) {
+                    return false;
+                }
+            } else if (!(value instanceof Boolean)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     public static boolean allowedKey(String key) {
