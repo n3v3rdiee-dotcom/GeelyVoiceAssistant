@@ -14,5 +14,7 @@ jobs:
           distribution: temurin
           java-version: "17"
       - uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools platforms;android-35 build-tools;35.0.0"
       - name: Unit tests, debug assemble, and lint
         run: ./gradlew :app:testDebugUnitTest :app:assembleDebug :app:lintDebug --stacktrace
