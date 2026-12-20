@@ -1,6 +1,7 @@
 package com.geely.voiceassistant.voice;
 
-import android.content.Context;
+import android.media.AudioRecordingConfiguration;
+import java.util.List;
 import com.geely.voiceassistant.BuildConfig;
 import android.media.AudioFormat;
 import android.media.AudioRecord;
@@ -133,7 +134,7 @@ public final class MicCapture {
         return read;
     }
 
-    public boolean silenced(Context context) {
+    public boolean silenced(List<AudioRecordingConfiguration> configs) {
         if (record == null) {
             return true;
         }
@@ -141,7 +142,7 @@ public final class MicCapture {
             if (record.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) {
                 return true;
             }
-            boolean silenced = CabinMicPolicy.captureSilenced(context, record.getAudioSessionId());
+            boolean silenced = CabinMicPolicy.captureSilenced(configs, record.getAudioSessionId());
             if (!silenced) {
                 reopenedThisSilence = false;
             }

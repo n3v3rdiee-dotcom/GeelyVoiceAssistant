@@ -66,6 +66,7 @@ public final class AssistantService extends Service {
     private SessionAudio sessionAudio;
     private Speaker speaker;
     private SpeechEngine engine;
+    private final EngineRetry engineRetry = new EngineRetry();
     private MicCapture mic;
     private final MicWatchdog watchdog = new MicWatchdog();
     private boolean awaitingSignal;
@@ -336,17 +337,23 @@ public final class AssistantService extends Service {
     }
 
     private void reloadEngine() {
-        clearWakeTail();
-        if (engine != null) {
-            engine.stop();
+        // Explicit reloads bypass the delay. Only automatic retries are throttled.
+        boolean started = false;
+        try {
+            clearWakeTail();
+            if (engine != null) engine.stop();
+            engine = EngineFactory.create(this);
+            started = engine.start();
+        } finally {
+            if (started) engineRetry.ready();
+            else engineRetry.failed(SystemClock.elapsedRealtime());
         }
-        engine = EngineFactory.create(this);
-        if (!engine.start()) {
+        if (!started) {
             Log.w(TAG, engine.status());
             AssistantState.noteEngine(false, engine.status());
             VoiceChain.noteModel(false, engine.status());
         } else {
-            engine.resetUtterance();
+            // SherpaEngine.start() already created a fresh recognition stream.
             AssistantState.noteEngine(true, engine.status());
             VoiceChain.noteModel(true, engine.status());
             Log.i(TAG, engine.status());
@@ -540,7 +547,7 @@ public final class AssistantService extends Service {
 
     private void recoverEngine() {
         try {
-            if (engine == null || !engine.ready()) {
+            if ((engine == null || !engine.ready()) && engineRetry.due(SystemClock.elapsedRealtime())) {
                 reloadEngine();
             }
         } catch (RuntimeException error) {
@@ -722,8 +729,9 @@ public final class AssistantService extends Service {
             return;
         }
         cachedCall = CabinMicPolicy.callActive(this);
-        cachedSilenced = mic != null && mic.silenced(this);
-        cachedNamedRecorder = CabinMicPolicy.namedForeignRecorder(this);
+        var recordings = CabinMicPolicy.recordings(this);
+        cachedSilenced = mic != null && mic.silenced(recordings);
+        cachedNamedRecorder = CabinMicPolicy.namedForeignRecorder(this, recordings);
         cachedPassenger = settings.passengerPause() && car.passengerOccupied();
         if (Diagnostics.enabled()) {
             Event status = cachedCall ? Event.WAKE_PAUSED_CALL
@@ -751,8 +759,9 @@ public final class AssistantService extends Service {
 
         // Respect hardware mute and Android's microphone privacy controls.
         android.media.AudioManager audio = getSystemService(android.media.AudioManager.class);
-        if (audio == null || audio.isMicrophoneMute() || mic.silenced(this)
-                || CabinMicPolicy.callActive(this) || CabinMicPolicy.namedForeignRecorder(this)) return false;
+        if (audio == null || audio.isMicrophoneMute() || CabinMicPolicy.callActive(this)) return false;
+        var recordings = CabinMicPolicy.recordings(this);
+        if (mic.silenced(recordings) || CabinMicPolicy.namedForeignRecorder(this, recordings)) return false;
         Diagnostics.record(reason == MicWatchdog.Reason.ZERO_PCM ? Event.MIC_ZERO_PCM : Event.MIC_EMPTY_READS);
         Log.w(TAG, "reopening idle microphone: " + reason);
         awaitingSignal = true;

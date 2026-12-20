@@ -18,6 +18,7 @@ public final class AssistantState {
         public final String detail;
         public final String error;
         public final boolean workerAlive;
+        private final boolean workerExpected;
 
         Snapshot(
                 boolean startRequested,
@@ -29,7 +30,7 @@ public final class AssistantState {
                 boolean listening,
                 String detail,
                 String error,
-                boolean workerAlive) {
+                boolean workerAlive, boolean workerExpected) {
             this.startRequested = startRequested;
             this.startAccepted = startAccepted;
             this.created = created;
@@ -40,10 +41,12 @@ public final class AssistantState {
             this.detail = detail == null ? "" : detail;
             this.error = error == null ? "" : error;
             this.workerAlive = workerAlive;
+            this.workerExpected = workerExpected;
         }
 
         boolean sameWidgetStatus(Snapshot previous) {
             return previous != null && listening == previous.listening && recording == previous.recording
+                    && workerAlive == previous.workerAlive && workerExpected == previous.workerExpected
                     && engineReady == previous.engineReady && error.equals(previous.error)
                     && detail.equals(previous.detail);
         }
@@ -152,6 +155,7 @@ public final class AssistantState {
 
     public static synchronized void noteCreated() {
         Diagnostics.record(Event.SERVICE_CREATED);
+        error = "";
         created = true;
         detail = "Служба создана, передний план ещё не подтверждён";
     }
@@ -260,8 +264,17 @@ public final class AssistantState {
         return listening;
     }
 
+    private static Snapshot cached;
+
     public static synchronized Snapshot snapshot() {
-        return new Snapshot(
+        // The audio loop publishes after every frame. Reuse the immutable state until it changes.
+        if (cached != null && cached.startRequested == startRequested && cached.startAccepted == startAccepted
+                && cached.created == created && cached.foreground == foreground
+                && cached.recording == recording && cached.engineReady == engineReady
+                && cached.listening == listening && cached.workerAlive == workerAlive
+                && cached.workerExpected == workerExpected && cached.detail.equals(detail)
+                && cached.error.equals(error)) return cached;
+        cached = new Snapshot(
                 startRequested,
                 startAccepted,
                 created,
@@ -271,6 +284,8 @@ public final class AssistantState {
                 listening,
                 detail,
                 error,
-                workerAlive);
+                workerAlive,
+                workerExpected);
+        return cached;
     }
 }

@@ -31,13 +31,20 @@ public final class CabinMicPolicy {
         }
     }
 
-    public static boolean namedForeignRecorder(Context context) {
+    /** One coherent snapshot per poll. Never reuse it across calls or projection changes. */
+    public static List<AudioRecordingConfiguration> recordings(Context context) {
         try {
-            AudioManager audio = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
-            if (audio == null) {
-                return false;
+            AudioManager audio = context.getSystemService(AudioManager.class);
+            if (audio != null) {
+                List<AudioRecordingConfiguration> active = audio.getActiveRecordingConfigurations();
+                if (active != null) return active;
             }
-            List<AudioRecordingConfiguration> configs = audio.getActiveRecordingConfigurations();
+        } catch (RuntimeException ignored) { }
+        return java.util.Collections.emptyList();
+    }
+
+    public static boolean namedForeignRecorder(Context context, List<AudioRecordingConfiguration> configs) {
+        try {
             String self = context.getPackageName();
             PackageManager packages = context.getPackageManager();
             for (AudioRecordingConfiguration config : configs) {
@@ -50,8 +57,8 @@ public final class CabinMicPolicy {
         return false;
     }
 
-    public static boolean captureSilenced(Context context, int sessionId) {
-        if (context == null || sessionId <= 0) {
+    static boolean captureSilenced(List<AudioRecordingConfiguration> configs, int sessionId) {
+        if (sessionId <= 0) {
             return false;
         }
         // isClientSilenced was added in Android 10. On Android 9 the capture stays as opened.
@@ -59,11 +66,7 @@ public final class CabinMicPolicy {
             return false;
         }
         try {
-            AudioManager audio = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
-            if (audio == null) {
-                return false;
-            }
-            for (AudioRecordingConfiguration config : audio.getActiveRecordingConfigurations()) {
+            for (AudioRecordingConfiguration config : configs) {
                 if (config.getClientAudioSessionId() == sessionId) {
                     return config.isClientSilenced();
                 }

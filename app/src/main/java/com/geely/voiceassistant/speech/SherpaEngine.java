@@ -14,6 +14,7 @@ final class SherpaEngine implements SpeechEngine {
     private final AssetManager assets;
     private OnlineRecognizer recognizer;
     private OnlineStream stream;
+    private boolean fresh;
     private float[] samples = new float[0];
     private String lastPartial = "";
     private String lastError = "Движок sherpa-onnx ещё не запущен";
@@ -65,7 +66,7 @@ final class SherpaEngine implements SpeechEngine {
             config.setDecodingMethod("greedy_search");
 
             recognizer = new OnlineRecognizer(assets, config);
-            stream = recognizer.createStream("");
+            resetUtterance();
             lastError = "sherpa-onnx готов";
             return true;
         } catch (Throwable error) {
@@ -87,6 +88,7 @@ final class SherpaEngine implements SpeechEngine {
         for (int i = 0; i < count; i++) {
             samples[i] = pcm[i] / 32768f;
         }
+        fresh = false;
         stream.acceptWaveform(samples, 16000);
         while (recognizer.isReady(stream)) {
             recognizer.decode(stream);
@@ -102,6 +104,7 @@ final class SherpaEngine implements SpeechEngine {
     @Override
     public synchronized String finishUtterance() {
         if (stream != null) {
+            fresh = false;
             stream.inputFinished();
             while (recognizer != null && recognizer.isReady(stream)) {
                 recognizer.decode(stream);
@@ -120,22 +123,24 @@ final class SherpaEngine implements SpeechEngine {
     @Override
     public synchronized void resetUtterance() {
         lastPartial = "";
-        if (recognizer == null) {
-            return;
-        }
+        // finishUtterance and the session cleanup can reset the same stream in succession.
+        if (recognizer == null || (stream != null && fresh)) return;
         // InputFinished permanently closes a stream. The next utterance needs a new one.
-        if (stream != null) {
-            stream.release();
-        }
+        releaseStream();
         stream = recognizer.createStream("");
+        fresh = true;
+    }
+
+    private void releaseStream() {
+        OnlineStream old = stream;
+        stream = null;
+        fresh = false;
+        if (old != null) old.release();
     }
 
     @Override
     public synchronized void stop() {
-        if (stream != null) {
-            stream.release();
-            stream = null;
-        }
+        releaseStream();
         if (recognizer != null) {
             recognizer.release();
             recognizer = null;

@@ -19,6 +19,43 @@ public class AssistantStateTest {
         Assert.assertFalse(first.sameWidgetStatus(AssistantState.snapshot()));
     }
 
+    @Test public void unchangedAudioFramesReuseStatus() {
+        AssistantState.noteForeground();
+        AssistantState.noteWorker(true);
+        AssistantState.noteEngine(true, "готов");
+        AssistantState.noteRecording(true);
+        var first = AssistantState.snapshot();
+        for (int i = 0; i < 600; i++) {
+            AssistantState.noteRecording(true);
+            Assert.assertSame(first, AssistantState.snapshot());
+        }
+        AssistantState.noteRecording(false);
+        Assert.assertNotSame(first, AssistantState.snapshot());
+        AssistantState.noteRecording(true);
+        Assert.assertTrue(AssistantState.snapshot().error.isEmpty());
+    }
+
+    @Test public void snapshotDoesNotChangeWhenNewWorkerStarts() {
+        AssistantState.noteForeground();
+        var before = AssistantState.snapshot();
+        String screen = before.screenLine(true, "джилли");
+        String widget = before.widgetLine(true, "джилли");
+        AssistantState.noteWorker(true);
+        Assert.assertEquals(screen, before.screenLine(true, "джилли"));
+        Assert.assertEquals(widget, before.widgetLine(true, "джилли"));
+        Assert.assertFalse(before.sameWidgetStatus(AssistantState.snapshot()));
+    }
+
+    @Test public void restartedServiceDoesNotKeepStoppedError() {
+        AssistantState.noteStopped();
+        AssistantState.noteCreated();
+        AssistantState.noteForeground();
+        AssistantState.noteWorker(true);
+        AssistantState.noteEngine(true, "готов");
+        AssistantState.noteRecording(true);
+        Assert.assertTrue(AssistantState.snapshot().error.isEmpty());
+    }
+
     @Before
     public void resetState() {
         AssistantState.reset();
