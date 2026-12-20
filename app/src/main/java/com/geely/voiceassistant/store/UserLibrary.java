@@ -19,6 +19,7 @@ public final class UserLibrary {
     }
 
     public static final class Shortcut {
+        public boolean alias;
         public String phrase = "";
         public String packageName = "";
         public String label = "";
@@ -95,6 +96,7 @@ public final class UserLibrary {
                 continue;
             }
             Shortcut shortcut = new Shortcut();
+            shortcut.alias = object.optBoolean("alias", false);
             shortcut.phrase = object.optString("phrase");
             shortcut.packageName = object.optString("package");
             shortcut.label = object.optString("label");
@@ -108,6 +110,7 @@ public final class UserLibrary {
         try {
             for (Shortcut shortcut : shortcuts) {
                 JSONObject object = new JSONObject();
+                if (shortcut.alias) object.put("alias", true);
                 object.put("phrase", shortcut.phrase);
                 object.put("package", shortcut.packageName);
                 object.put("label", shortcut.label);

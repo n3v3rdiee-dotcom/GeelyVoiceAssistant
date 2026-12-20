@@ -31,6 +31,7 @@ public final class CarAdapter {
 
     public void connectRadio() { radio.start(context); }
     public void disconnectRadio() { radio.stop(context); }
+    public String audioSource() { return radio.source(); }
     public RadioResult radioPlayback(boolean play) { return radio.control(play); }
 
     private final Context context;

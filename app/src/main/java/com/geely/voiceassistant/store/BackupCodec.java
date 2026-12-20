@@ -27,7 +27,7 @@ public final class BackupCodec {
             "audio_channel",
             "island_scale_percent",
             "other_audio_mode",
-            "earcons_enabled", "cue_volume",
+            "earcons_enabled", "cue_volume", "cue_tone", "speech_volume", "duck_percent", "reply_mode",
             "autostart",
             "cloud_position", "cloud_color", "cloud_opacity", "cloud_square", "cloud_animate",
             "favorite_phrases",
@@ -121,7 +121,13 @@ public final class BackupCodec {
                 continue;
             }
             Object value = settings.opt(key);
-            if (key.equals("cue_volume")) {
+            if (key.equals("cue_tone")) {
+                if (!range(value, 0, 2)) return false;
+            } else if (key.equals("reply_mode")) {
+                if (!range(value, 0, 3)) return false;
+            } else if (key.equals("duck_percent")) {
+                if (!range(value, 10, 90)) return false;
+            } else if (key.equals("cue_volume") || key.equals("speech_volume")) {
                 if (!range(value, 1, 100)) return false;
             } else if (key.equals("favorite_phrases")) {
                 if (!validFavorites(value)) return false;

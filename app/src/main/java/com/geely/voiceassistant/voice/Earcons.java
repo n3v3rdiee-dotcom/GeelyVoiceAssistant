@@ -14,7 +14,7 @@ public final class Earcons {
         return Math.round(15680f * level * level / 10000f);
     }
 
-    public static void playStart(boolean enabled, int percent) {
+    public static void playStart(boolean enabled, int percent, int tone) {
         if (!enabled) {
             return;
         }
@@ -31,7 +31,9 @@ public final class Earcons {
             } else if (i > count - edge) {
                 fade = (count - i) / (double) edge;
             }
-            double wave = Math.sin(2.0 * Math.PI * 620.0 * i / sampleRate);
+            // Linear sweep from 480 to 960 Hz, or a fixed tone.
+            double frequency = tone == 2 ? 480.0 + 240.0 * i / count : tone == 1 ? 440.0 : 620.0;
+            double wave = Math.sin(2.0 * Math.PI * frequency * i / sampleRate);
             samples[i] = (short) (wave * fade * amplitude);
         }
         AudioTrack track = null;

@@ -13,6 +13,61 @@ import java.util.function.Consumer;
 
 final class SystemHealth {
     private static final ExecutorService CHECKS = Executors.newSingleThreadExecutor();
+    private static final ExecutorService AUDIO = Executors.newSingleThreadExecutor();
+    static volatile CarAdapter activeCar;
+    static String wakeReport = "После включения экрана проверок ещё не было";
+
+    static void afterWake(Context context) {
+        Context app = context.getApplicationContext();
+        checkCar(app, car -> {
+            AssistantState.Snapshot state = AssistantState.snapshot();
+            wakeReport = "После включения экрана · " + java.text.DateFormat.getDateTimeInstance().format(new java.util.Date())
+                    + "\nМикрофон — " + (state.recording ? "запись" : "нет записи")
+                    + " · Распознавание — " + (state.engineReady ? "готово" : "не готово")
+                    + " · ECarX — " + carLabel(car);
+            android.util.Log.i("GvaHealth", wakeReport);
+        });
+    }
+
+    static void checkAudio(Context context, Consumer<String> callback) {
+        Context app = context.getApplicationContext();
+        Handler main = new Handler(Looper.getMainLooper());
+        java.util.concurrent.atomic.AtomicBoolean done = new java.util.concurrent.atomic.AtomicBoolean();
+        Runnable timeout = () -> {
+            if (done.compareAndSet(false, true)) callback.accept("Аудиосистема не ответила за 4 секунды");
+        };
+        main.postDelayed(timeout, 4000);
+        AUDIO.execute(() -> {
+            if (done.get()) return;
+            StringBuilder report = new StringBuilder("Аудиосистема");
+            try {
+                android.media.AudioManager audio = app.getSystemService(android.media.AudioManager.class);
+                int stream = android.media.AudioManager.STREAM_MUSIC;
+                report.append("\nМузыка — ").append(audio.getStreamVolume(stream)).append("/")
+                        .append(audio.getStreamMaxVolume(stream));
+                CarAdapter car = activeCar;
+                report.append("\nOneOS — ").append(car == null ? "служба помощника выключена" : car.audioSource());
+                report.append("\nПоследний запрос аудиофокуса — ")
+                        .append(com.geely.voiceassistant.voice.SessionAudio.lastFocus());
+                report.append("\nМедиасессии — ");
+                if (!NotificationAccess.enabled(app)) report.append("нет доступа к уведомлениям");
+                else {
+                    android.media.session.MediaSessionManager sessions =
+                            app.getSystemService(android.media.session.MediaSessionManager.class);
+                    var controllers = sessions.getActiveSessions(new android.content.ComponentName(app, MediaListenerService.class));
+                    report.append(controllers.size());
+                    for (var controller : controllers) report.append("\n").append(controller.getPackageName());
+                }
+            } catch (RuntimeException unavailable) {
+                report.append(" · данные недоступны");
+            }
+            main.post(() -> {
+                main.removeCallbacks(timeout);
+                if (done.compareAndSet(false, true)) callback.accept(report.toString());
+            });
+        });
+    }
+
     enum Car { CHECKING, DISABLED, READY, UNAVAILABLE, TIMEOUT }
 
     // One read on entry or explicit refresh. Never send a test command to the vehicle.

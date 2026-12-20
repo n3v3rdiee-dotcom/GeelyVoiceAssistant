@@ -66,6 +66,25 @@ final class OneOsRadio implements ServiceConnection {
         }
     }
 
+    String source() {
+        IBinder service = manager;
+        if (service == null) return "нет подключения";
+        try {
+            IBinder center = call(service, API + "IServiceManager", GET_SERVICE, Parcel::readStrongBinder);
+            int source = call(center, CENTER, GET_SOURCE, Parcel::readInt);
+            return switch (source) {
+                case 1 -> "USB";
+                case 2 -> "Bluetooth";
+                case FM -> "Радио";
+                case 4 -> "Онлайн";
+                case 7 -> "CarPlay / Android Auto";
+                default -> "источник " + source;
+            };
+        } catch (RemoteException | RuntimeException error) {
+            return "нет ответа";
+        }
+    }
+
     CarAdapter.RadioResult control(boolean play) {
         IBinder service = manager;
         if (service == null) return CarAdapter.RadioResult.UNAVAILABLE;

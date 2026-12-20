@@ -58,6 +58,10 @@ final class CommandGuide {
                 guide.add(title, phrase);
             }
         }
+        if (settings.moduleEnabled("shortcuts")) {
+            for (String phrase : ((com.geely.voiceassistant.command.ShortcutsModule)
+                    router.module("shortcuts")).aliases()) guide.add("Названия приложений", phrase);
+        }
         return guide;
     }
 

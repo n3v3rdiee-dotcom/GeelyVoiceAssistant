@@ -1,7 +1,7 @@
 package com.geely.voiceassistant.car;
 
 /** Whole percentages and climate values. Never accept a prefix of the amount. */
-final class RussianNumber {
+public final class RussianNumber {
     private static final String[] SMALL = ("ноль один два три четыре пять шесть семь восемь девять "
             + "десять одиннадцать двенадцать тринадцать четырнадцать пятнадцать шестнадцать "
             + "семнадцать восемнадцать девятнадцать").split(" ");
@@ -9,7 +9,7 @@ final class RussianNumber {
 
     private RussianNumber() {}
 
-    static Integer parse(String text) {
+    public static Integer parse(String text) {
         if (text.matches("[0-9]{1,3}")) return Integer.valueOf(text);
         if ("сто".equals(text)) return 100;
         int at = text.indexOf(' ');

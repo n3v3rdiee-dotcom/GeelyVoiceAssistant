@@ -36,6 +36,21 @@ final class Usage {
         revision++;
         prefs.edit().remove(key).apply();
     }
+    JSONArray unknown() { return UsageData.list(prefs.getString("unknown", "[]")); }
+
+    void recovery(boolean returned) {
+        int token = revision;
+        long time = System.currentTimeMillis();
+        main.post(() -> {
+            if (token != revision || !enabled("measure")) return;
+            try {
+                JSONObject stats = counters();
+                UsageData.recovery(stats, returned, time);
+                prefs.edit().putString("stats", stats.toString()).apply();
+            } catch (JSONException ignored) { }
+        });
+    }
+
     JSONArray history() { return UsageData.list(prefs.getString("history", "[]")); }
     private JSONObject counters() { return UsageData.stats(prefs.getString("stats", "{}")); }
     String summary() { return UsageData.summary(counters()); }
@@ -78,6 +93,10 @@ final class Usage {
                     JSONObject stats = counters();
                     UsageData.add(stats, result, listen, route);
                     prefs.edit().putString("stats", stats.toString()).apply();
+                }
+                if (UsageData.logUnknown(enabled("rememberUnknown"), result, text)) {
+                    JSONObject item = UsageData.entry(time, text, reply, result, listen, route);
+                    prefs.edit().putString("unknown", UsageData.prepend(unknown(), item).toString()).apply();
                 }
                 if (enabled("remember") && result != UsageData.Result.TIMEOUT) {
                     JSONObject item = UsageData.entry(time, text, reply, result, listen, route);

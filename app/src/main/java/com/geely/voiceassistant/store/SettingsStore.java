@@ -156,6 +156,11 @@ public final class SettingsStore {
         prefs.edit().putString("other_audio_mode", mode).apply();
     }
 
+    public int cueTone() { return clamp(prefs.getInt("cue_tone", 0), 0, 2); }
+    public int speechVolume() { return clamp(prefs.getInt("speech_volume", 100), 1, 100); }
+    public int duckPercent() { return clamp(prefs.getInt("duck_percent", 67), 10, 90); }
+    public int replyMode() { return clamp(prefs.getInt("reply_mode", 0), 0, 3); }
+
     public int cueVolume() {
         return clamp(prefs.getInt("cue_volume", 25), 1, 100);
     }

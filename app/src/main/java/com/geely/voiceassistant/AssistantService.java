@@ -50,6 +50,14 @@ public final class AssistantService extends Service {
     public static final String ACTION_LIVE_WAV = "live-wav";
 
     private final Handler main = new Handler(Looper.getMainLooper());
+    private final Runnable checkWake = () -> SystemHealth.afterWake(this);
+    private final android.content.BroadcastReceiver screenReceiver = new android.content.BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            main.removeCallbacks(checkWake);
+            if (Intent.ACTION_SCREEN_ON.equals(intent.getAction())) main.postDelayed(checkWake, 3000);
+        }
+    };
+    private boolean observingScreen;
     private final Object queueLock = new Object();
     private SettingsStore settings;
     private UserLibrary library;
@@ -152,6 +160,12 @@ public final class AssistantService extends Service {
         library = new UserLibrary(this);
         car = new CarAdapter(this);
         car.connectRadio();
+        SystemHealth.activeCar = car;
+        android.content.IntentFilter filter = new android.content.IntentFilter(Intent.ACTION_SCREEN_ON);
+        filter.addAction(Intent.ACTION_SCREEN_OFF);
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(screenReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+        else registerReceiver(screenReceiver, filter);
+        observingScreen = true;
         sessionAudio = new SessionAudio(this, car);
         router = new CommandRouter(this, settings, library, car,
                 () -> !running || toggle.cancelled(), sessionAudio);
@@ -214,6 +228,9 @@ public final class AssistantService extends Service {
     @Override
     public void onDestroy() {
         running = false;
+        if (observingScreen) unregisterReceiver(screenReceiver);
+        main.removeCallbacks(checkWake);
+        if (SystemHealth.activeCar == car) SystemHealth.activeCar = null;
         Thread current = worker;
         if (current != null) {
             current.interrupt();
@@ -741,6 +758,7 @@ public final class AssistantService extends Service {
     private boolean recoverStalledMic(int read) {
         if (awaitingSignal && read > 0 && mic.peak() > 0) {
             awaitingSignal = false;
+            usage.recovery(true);
             Diagnostics.record(Event.MIC_SIGNAL_RETURNED);
             Log.i(TAG, "microphone signal returned");
         }
@@ -756,6 +774,7 @@ public final class AssistantService extends Service {
         Diagnostics.record(reason == MicWatchdog.Reason.ZERO_PCM ? Event.MIC_ZERO_PCM : Event.MIC_EMPTY_READS);
         Log.w(TAG, "reopening idle microphone: " + reason);
         awaitingSignal = true;
+        usage.recovery(false);
         // Only the capture worker touches the recorder. The next iteration opens it
         // through ensureMic(), preserving the normal permission and retry handling.
         mic.close();
@@ -816,7 +835,7 @@ public final class AssistantService extends Service {
                 Log.i(TAG, "wake feedback ready preview=" + preview);
             }
             if (!debugSession) {
-                new Thread(() -> Earcons.playStart(settings.earconsEnabled(), settings.cueVolume()), "gva-earcon").start();
+                new Thread(() -> Earcons.playStart(settings.earconsEnabled(), settings.cueVolume(), settings.cueTone()), "gva-earcon").start();
             }
         } catch (RuntimeException error) {
             Diagnostics.record(Event.SESSION_ERROR);
@@ -886,7 +905,7 @@ public final class AssistantService extends Service {
                 }
             } else {
                 // Popup shows the action being performed, not the raw transcript.
-                showCommandStartingPopup(reply);
+                if (ReplyDisplay.popup(settings.replyMode())) showCommandStartingPopup(reply);
             }
         }
         usage.finish(text, reply, result, received, routeMs);
@@ -896,7 +915,7 @@ public final class AssistantService extends Service {
         if (settings.ttsEnabled() && !toggle.cancelled()) {
             Diagnostics.record(spoken ? Event.TTS_SPOKEN : Event.TTS_FAILED);
         }
-        if (!spoken && running && !toggle.cancelled()) {
+        if (ReplyDisplay.notification(settings.replyMode(), spoken) && running && !toggle.cancelled()) {
             Diagnostics.record(Event.NOTIFICATION_REPLY);
             showReplyNotification(reply);
         }

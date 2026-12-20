@@ -18,6 +18,10 @@ public final class PhraseSplit {
             return "";
         }
         String lower = text.toLowerCase(Locale.ROOT).replace('ё', 'е');
+        // Keep signed media levels invalid after punctuation removal.
+        if (lower.contains("громкость")) {
+            lower = lower.replaceAll("(громкость(?:\\s+на)?\\s+)[−-]\\s*(?=\\d)", "$1минус ");
+        }
         return SPACES.matcher(PUNCTUATION.matcher(lower).replaceAll(" ")).replaceAll(" ").trim();
     }
 

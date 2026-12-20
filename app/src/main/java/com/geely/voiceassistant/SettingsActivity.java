@@ -232,7 +232,7 @@ public final class SettingsActivity extends Activity {
             showSetup();
         } else if ("usage".equals(id)) {
             showUsage();
-        } else if ("history".equals(id)) {
+        } else if ("history".equals(id) || "unknown".equals(id)) {
             showHistory();
         } else if ("about".equals(id)) {
             showAbout();
@@ -435,6 +435,11 @@ public final class SettingsActivity extends Activity {
         history.addView(toggle("Сохранять историю", usage.enabled("remember"),
                 checked -> usage.enable("remember", checked)));
         history.addView(button("Открыть историю", v -> openChild("history")), top(6));
+        LinearLayout missed = card(page, "Нераспознанные команды",
+                "Отдельный журнал до 50 текстов на этом устройстве. Фразы могут содержать личные данные. Без аудио и резервного копирования.");
+        missed.addView(toggle("Записывать нераспознанные фразы", usage.enabled("rememberUnknown"),
+                checked -> usage.enable("rememberUnknown", checked)));
+        missed.addView(button("Открыть нераспознанные фразы", v -> openChild("unknown")), top(6));
         LinearLayout stats = card(page, "Статистика и время", usage.summary());
         stats.addView(toggle("Собирать статистику", usage.enabled("measure"),
                 checked -> usage.enable("measure", checked)));
@@ -455,18 +460,22 @@ public final class SettingsActivity extends Activity {
 
     private void showHistory() {
         Usage usage = new Usage(this);
-        LinearLayout page = page("История команд");
-        org.json.JSONArray items = usage.history();
+        boolean unknown = "unknown".equals(section);
+        LinearLayout page = page(unknown ? "Нераспознанные команды" : "История команд");
+        org.json.JSONArray items = unknown ? usage.unknown() : usage.history();
         if (items.length() == 0) {
-            page.addView(hint(usage.enabled("remember") ? "Здесь появятся следующие команды."
+            page.addView(hint(usage.enabled(unknown ? "rememberUnknown" : "remember") ? "Здесь появятся следующие команды."
                     : "Запись выключена. Включите её в разделе «Мои команды»."));
             return;
         }
         page.addView(button("Очистить историю", v -> confirm("Удалить все записи?",
-                "Последний ответ также будет удалён. Избранное и статистика сохранятся.", "Очистить", () -> {
-                    usage.clear("history");
-                    settings.setLastResult("");
-                    VoiceWidgetProvider.clearReply(this);
+                unknown ? "Обычная история сохранится." : "Последний ответ также будет удалён. Избранное и статистика сохранятся.", "Очистить", () -> {
+                    if (unknown) usage.clear("unknown");
+                    else {
+                        usage.clear("history");
+                        settings.setLastResult("");
+                        VoiceWidgetProvider.clearReply(this);
+                    }
                     showHistory();
                 })), top(8));
         java.text.DateFormat format = java.text.DateFormat.getDateTimeInstance(
@@ -479,7 +488,7 @@ public final class SettingsActivity extends Activity {
                     + "\nДо текста " + item.optLong("listen") + " мс · выполнение " + item.optLong("route") + " мс";
             LinearLayout row = card(page, phrase, detail);
             row.addView(label(item.optString("reply")));
-            if (!phrase.isEmpty()) row.addView(favoriteButton(phrase), top(6));
+            if (!unknown && !phrase.isEmpty()) row.addView(favoriteButton(phrase), top(6));
         }
     }
 
@@ -586,6 +595,12 @@ public final class SettingsActivity extends Activity {
         report.addView(voice);
         report.addView(car);
         report.addView(speech);
+        report.addView(hint(SystemHealth.wakeReport));
+        TextView audio = hint("Проверка аудиосистемы…");
+        report.addView(audio);
+        SystemHealth.checkAudio(this, value -> {
+            if (!isDestroyed() && generation == healthGeneration && "health".equals(section)) audio.setText(value);
+        });
         Runnable update = () -> {
             AssistantState.Snapshot state = AssistantState.snapshot();
             boolean enabled = settings.assistantEnabled();
@@ -655,11 +670,17 @@ public final class SettingsActivity extends Activity {
         stopSpeechProbe();
         LinearLayout page = page("Речь");
         LinearLayout card = card(page, "Ответ",
-                "По умолчанию ответ команды показывается уведомлением. Речь включается этим переключателем.");
+                "Здесь можно настроить голос и сообщения с результатом команды.");
         card.addView(hint("Для речи нужен установленный системный движок синтеза. Если движка нет, его нужно установить."));
         TextView availability = hint("Проверка синтеза речи...");
         card.addView(availability);
         card.addView(toggle("Произносить ответ", settings.ttsEnabled(), settings::setTtsEnabled));
+        card.addView(seek("Громкость речи, %", settings.speechVolume(), 1, 100,
+                value -> settings.raw().edit().putInt("speech_volume", value).apply()));
+        card.addView(label("Показывать результат"), top(12));
+        card.addView(choice(new String[]{"Оба", "Уведомление", "Всплывающее", "Без сообщений"},
+                settings.replyMode(), value -> settings.raw().edit().putInt("reply_mode", value).apply()), top(8));
+        card.addView(hint("Всплывающее сообщение появляется для распознанных команд. Уведомление приходит, если ответ не озвучен. Настройки виджета независимы."));
         card.addView(toggle("Короткие ответы", settings.shortReplies(), settings::setShortReplies));
         card.addView(label("Аудио канал"), top(12));
         int selected = settings.audioChannel() == 3 ? 1 : 0;
@@ -702,9 +723,11 @@ public final class SettingsActivity extends Activity {
         LinearLayout card = card(page, "Во время слушания",
                 "Пока помощник слушает команду и отвечает, чужая музыка приглушается или ставится на паузу и возвращается после сессии.");
         card.addView(toggle("Сигнал начала", settings.earconsEnabled(), settings::setEarconsEnabled));
+        card.addView(choice(new String[]{"Обычный", "Низкий", "Восходящий"}, settings.cueTone(),
+                value -> settings.raw().edit().putInt("cue_tone", value).apply()), top(8));
         card.addView(seek("Громкость сигнала, %", settings.cueVolume(), 1, 100, settings::setCueVolume));
         card.addView(button("Прослушать сигнал", v -> new Thread(() ->
-                com.geely.voiceassistant.voice.Earcons.playStart(true, settings.cueVolume()), "gva-preview").start()), top(6));
+                com.geely.voiceassistant.voice.Earcons.playStart(true, settings.cueVolume(), settings.cueTone()), "gva-preview").start()), top(6));
         card.addView(label("Другой звук во время слушания"), top(12));
         String mode = settings.otherAudioMode();
         int selected = SettingsStore.OTHER_AUDIO_PAUSE.equals(mode) ? 1
@@ -713,9 +736,12 @@ public final class SettingsActivity extends Activity {
                 settings.setOtherAudioMode(index == 1
                         ? SettingsStore.OTHER_AUDIO_PAUSE
                         : index == 2 ? SettingsStore.OTHER_AUDIO_OFF : SettingsStore.OTHER_AUDIO_DUCK)), top(8));
+        card.addView(seek("Степень приглушения музыки, %", settings.duckPercent(), 10, 90,
+                value -> settings.raw().edit().putInt("duck_percent", value).apply()));
         card.addView(hint(NotificationAccess.enabled(this)
                 ? "Доступ к уведомлениям включён. Пауза музыки и команды плеера видят медиасессии."
                 : "Для управления сторонними плеерами включите доступ к уведомлениям. Для штатного радио OneOS этот доступ не требуется."));
+        card.addView(button("Проверить аудиосистему", v -> openChild("health")), top(8));
         card.addView(button("Открыть доступ к уведомлениям",
                 v -> openSystem(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))), top(10));
     }

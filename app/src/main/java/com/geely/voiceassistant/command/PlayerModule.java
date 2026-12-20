@@ -63,6 +63,8 @@ public final class PlayerModule implements CommandModule {
             controller.getTransportControls().skipToPrevious();
             return CommandResult.ok("Предыдущий трек", "Назад");
         }
+        Integer percent = MediaLevel.parse(text);
+        if (percent != null) return MediaLevel.apply(context, sound, percent);
         if (text.equals("громче") || text.equals("тише")
                 || text.equals("увеличь громкость") || text.equals("уменьши громкость")) {
             AudioManager audio = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
@@ -76,6 +78,9 @@ public final class PlayerModule implements CommandModule {
                             ? AudioManager.ADJUST_LOWER
                             : AudioManager.ADJUST_RAISE,
                     AudioManager.FLAG_SHOW_UI);
+            if (audio.getStreamVolume(AudioManager.STREAM_MUSIC) > audio.getStreamMinVolume(AudioManager.STREAM_MUSIC)) {
+                MediaLevel.clearSaved(context);
+            }
             boolean quieter = text.equals("тише") || text.equals("уменьши громкость");
             return CommandResult.ok(quieter ? "Тише" : "Громче", text);
         }
@@ -87,7 +92,8 @@ public final class PlayerModule implements CommandModule {
         return Arrays.asList(
                 "открой плеер", "открой музыку", "пауза", "останови музыку", "поставь на паузу", "продолжи", "играй",
                 "следующий трек", "дальше", "предыдущий трек", "громче", "тише",
-                "увеличь громкость", "уменьши громкость");
+                "увеличь громкость", "уменьши громкость", "громкость сорок процентов",
+                "громкость наполовину", "выключи звук", "верни звук", "включи звук");
     }
 
     private MediaController active() {

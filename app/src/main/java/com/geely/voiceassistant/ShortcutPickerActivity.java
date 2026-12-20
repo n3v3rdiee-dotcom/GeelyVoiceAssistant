@@ -18,7 +18,8 @@ public final class ShortcutPickerActivity extends Activity {
         LinearLayout page = Graphite.page(this, "Выбор ярлыка");
         page.addView(Graphite.button(this, "Назад", v -> finish()));
         EditText phrase = new EditText(this);
-        phrase.setHint("Фраза запуска");
+        boolean alias = getIntent().getBooleanExtra("alias", false);
+        phrase.setHint(alias ? "Название, например «радио плюс»" : "Фраза запуска");
         phrase.setTextColor(Graphite.TEXT);
         phrase.setHintTextColor(Graphite.MUTED);
         page.addView(phrase);
@@ -33,7 +34,19 @@ public final class ShortcutPickerActivity extends Activity {
             page.addView(Graphite.button(this, label, v -> {
                 List<UserLibrary.Shortcut> shortcuts = library.shortcuts();
                 UserLibrary.Shortcut shortcut = new UserLibrary.Shortcut();
-                shortcut.phrase = phrase.getText().toString();
+                shortcut.alias = alias;
+                shortcut.phrase = com.geely.voiceassistant.voice.PhraseSplit.normalize(phrase.getText().toString());
+                if (shortcut.phrase.isEmpty() || alias && !com.geely.voiceassistant.command.ShortcutsModule.validName(shortcut.phrase)) {
+                    phrase.setError("Введите короткое название без связок и системных команд");
+                    return;
+                }
+                for (UserLibrary.Shortcut other : shortcuts) {
+                    if (other.alias == alias && shortcut.phrase.equals(
+                            com.geely.voiceassistant.voice.PhraseSplit.normalize(other.phrase))) {
+                        phrase.setError("Уже используется для " + other.label);
+                        return;
+                    }
+                }
                 shortcut.packageName = packageName;
                 shortcut.label = label;
                 shortcuts.add(shortcut);

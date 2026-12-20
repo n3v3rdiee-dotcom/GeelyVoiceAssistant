@@ -30,6 +30,8 @@ public final class SessionAudio {
     private final Context context;
     private final AudioManager audio;
     private AudioFocusRequest focusRequest;
+    private static volatile String lastFocus = "не запрашивался";
+    public static String lastFocus() { return lastFocus; }
     private boolean held;
     private boolean mediaKeyPaused;
     private final List<MediaController> paused = new ArrayList<MediaController>();
@@ -67,7 +69,7 @@ public final class SessionAudio {
                 // Some head units grant focus but do not attenuate their native player.
                 if (!audio.isVolumeFixed() && !audio.isStreamMute(AudioManager.STREAM_MUSIC)) {
                     int stream = AudioManager.STREAM_MUSIC;
-                    int target = volume.lower(audio.getStreamVolume(stream), audio.getStreamMinVolume(stream));
+                    int target = volume.lower(audio.getStreamVolume(stream), audio.getStreamMinVolume(stream), settings.duckPercent());
                     if (target >= 0) audio.setStreamVolume(stream, target, 0);
                 }
             }
@@ -158,11 +160,14 @@ public final class SessionAudio {
                     .build();
             if (audio.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
                 focusRequest = request;
+                lastFocus = exclusive ? "выдан для паузы" : "выдан для приглушения";
             } else {
+                lastFocus = "отклонён";
                 Diagnostics.record(Event.FOCUS_DENIED);
             }
         } catch (RuntimeException error) {
             Diagnostics.record(Event.AUDIO_ERROR);
+            lastFocus = "ошибка запроса";
             Log.w(TAG, "audio focus request failed", error);
         }
     }

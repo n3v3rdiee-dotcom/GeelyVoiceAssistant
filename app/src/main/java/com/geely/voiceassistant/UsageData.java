@@ -54,6 +54,16 @@ final class UsageData {
         catch (JSONException invalid) { return new JSONObject(); }
     }
 
+    static boolean logUnknown(boolean consent, Result result, String text) {
+        return consent && result == Result.UNKNOWN && !clip(text).isEmpty();
+    }
+
+    static void recovery(JSONObject stats, boolean returned, long time) throws JSONException {
+        String key = returned ? "returns" : "reopens";
+        stats.put(key, stats.optLong(key) + 1);
+        if (returned) stats.put("lastReturn", time);
+    }
+
     static void add(JSONObject stats, Result result, long listen, long route) throws JSONException {
         String key = result.name();
         stats.put(key, stats.optLong(key) + 1);
@@ -67,7 +77,10 @@ final class UsageData {
     static String summary(JSONObject s) {
         long start = s.optLong("starts");
         long count = s.optLong("OK") + s.optLong("FAILED") + s.optLong("UNKNOWN");
-        String text = "Сеансов — " + start + "  ·  голосом — " + s.optLong("wake")
+        String last = s.optLong("lastReturn") > 0
+                ? java.text.DateFormat.getDateTimeInstance().format(new java.util.Date(s.optLong("lastReturn"))) : "—";
+        String text = "Перезапуски микрофона — " + s.optLong("reopens") + " · сигнал вернулся — "
+                + s.optLong("returns") + "\nПоследнее восстановление — " + last + "\nСеансов — " + start + "  ·  голосом — " + s.optLong("wake")
                 + "\nВыполнено — " + s.optLong("OK") + "  ·  ошибок — " + s.optLong("FAILED")
                 + "\nНе распознано — " + s.optLong("UNKNOWN") + "  ·  без речи — " + s.optLong("TIMEOUT");
         if (start > 0) text += "\nПодготовка сеанса в среднем — " + s.optLong("startMs") / start + " мс";

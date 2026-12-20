@@ -23,7 +23,8 @@ final class ScreenModule implements CommandModule {
     @Override public String description() { return title(); }
     @Override public boolean hiddenOnHome() { return true; }
     @Override public List<String> vocabulary() {
-        return Arrays.asList("домой", "открой рабочий стол", "открой карплей", "открой андроид авто");
+        return Arrays.asList("домой", "открой рабочий стол", "открой карплей", "открой андроид авто",
+                "который час", "сколько времени", "какое сегодня число", "какой сегодня день");
     }
 
     static Screen match(String phrase) {
@@ -36,7 +37,19 @@ final class ScreenModule implements CommandModule {
         };
     }
 
+    static String clock(String text, java.time.LocalDateTime now) {
+        String pattern = switch (text) {
+            case "который час", "сколько времени", "скажи время", "сколько сейчас времени" -> "HH:mm";
+            case "какое сегодня число", "какая сегодня дата", "какой сегодня день", "скажи дату" -> "EEEE, d MMMM yyyy";
+            default -> null;
+        };
+        return pattern == null ? null : now.format(java.time.format.DateTimeFormatter.ofPattern(
+                pattern, new java.util.Locale("ru", "RU")));
+    }
+
     @Override public CommandResult handle(String phrase) {
+        String answer = clock(PhraseSplit.normalize(phrase), java.time.LocalDateTime.now());
+        if (answer != null) return CommandResult.ok(answer, answer);
         Screen screen = match(phrase);
         if (screen == Screen.NONE) return CommandResult.miss();
         if (screen == Screen.HOME) {

@@ -74,6 +74,7 @@ public final class CommandRouter {
                 phrases.addAll(module.vocabulary());
             }
         }
+        if (settings.moduleEnabled("shortcuts")) phrases.addAll(shortcuts.aliases());
         return phrases;
     }
 
@@ -95,6 +96,15 @@ public final class CommandRouter {
             CommandResult result = dispatch(module, phrase);
             if (result.handled) {
                 return result;
+            }
+        }
+        if (!nested && !cancelled()) {
+            boolean enabled = settings.moduleEnabled("shortcuts");
+            CommandResult alias = shortcuts.alias(phrase, enabled);
+            if (alias.handled) {
+                Diagnostics.record(Event.SHORTCUTS);
+                Diagnostics.record(!enabled ? Event.MODULE_DISABLED : alias.ok ? Event.COMMAND_OK : Event.COMMAND_FAILED);
+                return alias;
             }
         }
         Diagnostics.record(Event.NO_MATCH);
