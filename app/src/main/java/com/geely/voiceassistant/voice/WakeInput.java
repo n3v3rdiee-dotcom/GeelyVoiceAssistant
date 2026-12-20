@@ -10,6 +10,25 @@ public final class WakeInput {
     private final PcmRing history = new PcmRing(RATE * 3 / 2);
     private int sent;
     private boolean buffered;
+    private String previousText;
+    private String previousWake;
+    private WakeTurn previousTurn;
+
+    /** Only reuse parsing. Every frame still gets its own endpoint and preview decision. */
+    public WakeTurn match(String text, String wakePhrase) {
+        if (previousTurn == null || !java.util.Objects.equals(previousText, text)
+                || !java.util.Objects.equals(previousWake, wakePhrase)) {
+            previousText = text;
+            previousWake = wakePhrase;
+            previousTurn = WakeTurn.of(text, wakePhrase);
+        }
+        return previousTurn;
+    }
+
+    private void clearMatch() {
+        previousText = previousWake = null;
+        previousTurn = null;
+    }
 
     public boolean hasAudio() {
         return buffered;
@@ -45,6 +64,7 @@ public final class WakeInput {
     public void finish(boolean matched) {
         if (!matched && sent >= MAX_STREAM) {
             // A word may straddle the forced 20 s boundary. Replay the tail once.
+            clearMatch();
             sent = 0;
         } else {
             clear();
@@ -52,6 +72,7 @@ public final class WakeInput {
     }
 
     public void clear() {
+        clearMatch();
         if (buffered) {
             history.clear();
         }

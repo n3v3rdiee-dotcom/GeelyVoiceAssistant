@@ -2,6 +2,7 @@ package com.geely.voiceassistant.voice;
 
 /** Wake phrase and the command that may follow it in the same utterance. */
 public final class WakeTurn {
+    private static final WakeTurn MISS = new WakeTurn(false, "");
     public final boolean matched;
     public final String suffix;
 
@@ -22,15 +23,16 @@ public final class WakeTurn {
     }
 
     public static WakeTurn of(String heard, String wakePhrase) {
+        if (heard == null || heard.isEmpty()) return MISS;
         String wakeNorm = PhraseSplit.normalize(wakePhrase);
+        if (wakeNorm.isEmpty()) return MISS;
         String heardNorm = WakeName.canonicalize(PhraseSplit.normalize(heard), wakeNorm);
-        if (!PhraseSplit.containsNormalizedPhrase(heardNorm, wakeNorm)) {
-            return new WakeTurn(false, "");
-        }
+        if (heardNorm.isEmpty()) return MISS;
         String padded = " " + heardNorm + " ";
         String needle = " " + wakeNorm + " ";
         int at = padded.indexOf(needle);
-        String suffix = at < 0 ? "" : padded.substring(at + needle.length()).trim();
+        if (at < 0) return MISS;
+        String suffix = padded.substring(at + needle.length()).trim();
         return new WakeTurn(true, suffix);
     }
 }

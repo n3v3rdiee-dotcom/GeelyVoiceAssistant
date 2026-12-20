@@ -20,6 +20,7 @@ import android.widget.TextView;
 import com.geely.voiceassistant.store.SettingsStore;
 import com.geely.voiceassistant.ui.Graphite;
 import com.geely.voiceassistant.widget.VoiceWidgetProvider;
+import com.geely.voiceassistant.widget.VoiceWidgetVisibility;
 
 /** Short listening mark. The widget starts a session; this screen never opens the microphone. */
 public final class ListeningActivity extends Activity {
@@ -30,6 +31,9 @@ public final class ListeningActivity extends Activity {
                 closeIsland();
             }
         }
+    };
+    private final Runnable checkWidget = () -> {
+        if (!isFinishing() && !isDestroyed() && VoiceWidgetProvider.suppressListeningCloud(this)) closeIsland();
     };
     private boolean receiverRegistered;
     private android.animation.ObjectAnimator pulse;
@@ -64,11 +68,12 @@ public final class ListeningActivity extends Activity {
         if (savedInstanceState == null && requestsListen(intent)) {
             startListen();
         }
-        if (VoiceWidgetProvider.isOnHome(this)
+        if (VoiceWidgetProvider.suppressListeningCloud(this)
                 || (!requestsListen(intent) && !AssistantService.sessionLive())) {
             closeIsland();
             return;
         }
+        VoiceWidgetVisibility.watchOverlay(checkWidget);
         prepareWindow();
         setContentView(island());
         registerStop();
@@ -84,6 +89,7 @@ public final class ListeningActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        VoiceWidgetVisibility.stopWatching(checkWidget);
         if (pulse != null) pulse.cancel();
         getWindow().getDecorView().removeCallbacks(watchSession);
         if (receiverRegistered) {
@@ -134,7 +140,8 @@ public final class ListeningActivity extends Activity {
     }
 
     private View island() {
-        int scale = new SettingsStore(this).islandScalePercent();
+        SettingsStore settings = new SettingsStore(this);
+        int scale = settings.islandScalePercent();
         LinearLayout root = new LinearLayout(this);
         root.setGravity(Gravity.CENTER);
         root.setBackgroundColor(Color.TRANSPARENT);
@@ -145,13 +152,13 @@ public final class ListeningActivity extends Activity {
         pill.setOrientation(LinearLayout.HORIZONTAL);
         pill.setGravity(Gravity.CENTER_VERTICAL);
         GradientDrawable background = new GradientDrawable();
-        android.content.SharedPreferences prefs = new SettingsStore(this).raw();
+        android.content.SharedPreferences prefs = settings.raw();
         int color = switch (prefs.getInt("cloud_color", 0)) {
             case 1 -> 0xFF153958;
             case 2 -> 0xFF10493F;
             default -> 0xFF262626;
         };
-        int opacity = Math.min(100, Math.max(40, prefs.getInt("cloud_opacity", 100)));
+        int opacity = settings.cloudOpacity();
         background.setColor((color & 0xFFFFFF) | ((opacity * 255 / 100) << 24));
         background.setCornerRadius(scaledDp(prefs.getBoolean("cloud_square", false) ? 6 : 22, scale));
         pill.setBackground(background);

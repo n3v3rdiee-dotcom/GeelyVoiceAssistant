@@ -10,6 +10,7 @@ import java.util.List;
 
 /** Whether the voice card is actually on screen. A bound id only means the launcher still holds it. */
 public final class VoiceWidgetVisibility {
+    private static final String WIDGET_STATUS_ID = "com.geely.voiceassistant:id/voiceWidgetStatus";
     private static final String WIDGET_TITLE_ID = "com.geely.voiceassistant:id/voiceWidgetTitle";
     private static final String WIDGET_ROOT_ID = "com.geely.voiceassistant:id/voiceWidgetRoot";
     private static final String WIDGET_TITLE = "Голосовой помощник";
@@ -21,8 +22,7 @@ public final class VoiceWidgetVisibility {
     private static String underClass;
     private static boolean voiceOverlay;
     private static final ScanDebounce refreshDebounce = new ScanDebounce();
-    private static final ScanDebounce widgetDebounce = new ScanDebounce();
-    private static Boolean cachedWidgetOnScreen;
+    private static WeakReference<Runnable> overlayCheck = new WeakReference<>(null);
 
     private VoiceWidgetVisibility() {
     }
@@ -34,21 +34,26 @@ public final class VoiceWidgetVisibility {
     public static void detach(AccessibilityService accessibilityService) {
         if (service.get() == accessibilityService) {
             service.clear();
-            cachedWidgetOnScreen = null;
             underPackage = null;
             underClass = null;
         }
     }
 
-    public static void setVoiceOverlay(boolean active) {
-        voiceOverlay = active;
-        if (active) {
-            refreshUnderVoice();
+    public static void watchOverlay(Runnable check) {
+        overlayCheck = new WeakReference<>(check);
+        voiceOverlay = true;
+    }
+
+    public static void stopWatching(Runnable check) {
+        if (overlayCheck.get() == check) {
+            overlayCheck.clear();
+            voiceOverlay = false;
         }
     }
 
-    public static boolean underVoiceKnown() {
-        return underPackage != null;
+    public static void recheckOverlay() {
+        Runnable check = overlayCheck.get();
+        if (check != null) check.run();
     }
 
     public static void noteForeground(String packageName, String className) {
@@ -185,38 +190,29 @@ public final class VoiceWidgetVisibility {
         if (current == null) {
             return null;
         }
-        if (!widgetDebounce.allow(SystemClock.elapsedRealtime())) {
-            return cachedWidgetOnScreen;
-        }
+        // A new session may start just after switching apps. Never reuse a previous window's result.
         List<AccessibilityWindowInfo> windows;
         try {
             windows = current.getWindows();
         } catch (Exception ignored) {
-            cachedWidgetOnScreen = null;
             return null;
         }
-        if (windows == null || windows.isEmpty()) {
-            cachedWidgetOnScreen = null;
-            return null;
-        }
+        if (windows == null || windows.isEmpty()) return null;
         boolean scanned = false;
         for (int i = 0; i < windows.size(); i++) {
             AccessibilityWindowInfo window = windows.get(i);
-            if (window == null) {
-                continue;
-            }
+            if (window == null || window.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
             AccessibilityNodeInfo root = null;
             try {
                 root = window.getRoot();
                 if (root == null) {
                     continue;
                 }
+                CharSequence owner = root.getPackageName();
+                if (owner == null || "com.android.systemui".contentEquals(owner)
+                        || (voiceOverlay && APP_PACKAGE.contentEquals(owner))) continue;
+                if (LAUNCHER_PACKAGE.contentEquals(owner) && containsVisibleWidget(root)) return Boolean.TRUE;
                 scanned = true;
-                if (LAUNCHER_PACKAGE.equals(String.valueOf(root.getPackageName()))
-                        && containsVisibleWidget(root)) {
-                    cachedWidgetOnScreen = Boolean.TRUE;
-                    return Boolean.TRUE;
-                }
             } catch (Exception ignored) {
             } finally {
                 if (root != null) {
@@ -224,11 +220,11 @@ public final class VoiceWidgetVisibility {
                 }
             }
         }
-        cachedWidgetOnScreen = scanned ? Boolean.FALSE : null;
-        return cachedWidgetOnScreen;
+        return scanned ? Boolean.FALSE : null;
     }
 
     public static boolean launcherUnderVoice() {
+        if (service.get() == null) return false;
         if (voiceOverlay) {
             refreshUnderVoice();
         }
@@ -269,15 +265,16 @@ public final class VoiceWidgetVisibility {
     }
 
     private static boolean matchesWidget(AccessibilityNodeInfo node) {
-        String id = node.getViewIdResourceName();
-        if (WIDGET_ROOT_ID.equals(id) || WIDGET_TITLE_ID.equals(id)) {
+        return matchesWidget(node.getViewIdResourceName(), node.getText(), node.getContentDescription());
+    }
+
+    static boolean matchesWidget(String id, CharSequence text, CharSequence description) {
+        if (WIDGET_ROOT_ID.equals(id) || WIDGET_TITLE_ID.equals(id) || WIDGET_STATUS_ID.equals(id)) {
             return true;
         }
-        CharSequence text = node.getText();
         if (text != null && WIDGET_TITLE.contentEquals(text)) {
             return true;
         }
-        CharSequence description = node.getContentDescription();
         return description != null && WIDGET_TITLE.contentEquals(description);
     }
 

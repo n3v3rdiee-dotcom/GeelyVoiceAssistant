@@ -1,7 +1,7 @@
 package com.geely.voiceassistant.voice;
 
-/** Peak, RMS, and a silent-buffer check for one PCM read. */
-public final class MicLevel {
+/** Independent 0.7-beta reference for the single-pass PCM implementation. */
+final class MicLevel {
     public final int peak;
     public final int rms;
     public final boolean zero;

@@ -5,6 +5,20 @@ import org.junit.Before;
 import org.junit.Test;
 
 public class AssistantStateTest {
+    @Test public void widgetRefreshTracksStatusChangesOnly() {
+        AssistantState.noteForeground();
+        AssistantState.noteRecording(true);
+        AssistantState.Snapshot first = AssistantState.snapshot();
+        Assert.assertFalse(first.sameWidgetStatus(null));
+        AssistantState.noteRecording(true);
+        Assert.assertTrue(first.sameWidgetStatus(AssistantState.snapshot()));
+        AssistantState.noteListening(true);
+        Assert.assertFalse(first.sameWidgetStatus(AssistantState.snapshot()));
+        AssistantState.noteListening(false);
+        AssistantState.noteMicFailure("Микрофон недоступен");
+        Assert.assertFalse(first.sameWidgetStatus(AssistantState.snapshot()));
+    }
+
     @Before
     public void resetState() {
         AssistantState.reset();

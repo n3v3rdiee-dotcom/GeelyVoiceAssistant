@@ -134,7 +134,7 @@ public final class BackupCodec {
             } else if (key.equals("cloud_color") || key.equals("cloud_position")) {
                 if (!range(value, 0, 2)) return false;
             } else if (key.equals("cloud_opacity")) {
-                if (!range(value, 40, 100)) return false;
+                if (!range(value, 0, 100)) return false;
             } else if (key.equals("disabled_functions")) {
                 if (!(value instanceof JSONArray)) {
                     return false;

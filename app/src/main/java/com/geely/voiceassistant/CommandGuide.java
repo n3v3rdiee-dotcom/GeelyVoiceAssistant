@@ -17,6 +17,9 @@ import java.util.Set;
 final class CommandGuide {
     private final Map<String, Set<String>> groups = new LinkedHashMap<>();
 
+    // Built once on the guide worker. Search runs on the UI thread for each keystroke.
+    private final Map<String, String> normalized = new LinkedHashMap<>();
+
     static CommandGuide load(Context context) {
         SettingsStore settings = new SettingsStore(context);
         UserLibrary library = new UserLibrary(context);
@@ -80,7 +83,10 @@ final class CommandGuide {
 
     void add(String category, String phrase) {
         if (phrase != null && !phrase.trim().isEmpty()) {
-            groups.computeIfAbsent(category, key -> new LinkedHashSet<>()).add(phrase.trim());
+            String value = phrase.trim();
+            groups.computeIfAbsent(category, key -> new LinkedHashSet<>()).add(value);
+            normalized.computeIfAbsent(category, PhraseSplit::normalize);
+            normalized.computeIfAbsent(value, PhraseSplit::normalize);
         }
     }
 
@@ -89,9 +95,9 @@ final class CommandGuide {
         if (key.isEmpty()) return groups;
         Map<String, Set<String>> result = new LinkedHashMap<>();
         for (Map.Entry<String, Set<String>> entry : groups.entrySet()) {
-            boolean category = PhraseSplit.normalize(entry.getKey()).contains(key);
+            boolean category = normalized.get(entry.getKey()).contains(key);
             for (String phrase : entry.getValue()) {
-                if (category || PhraseSplit.normalize(phrase).contains(key)) {
+                if (category || normalized.get(phrase).contains(key)) {
                     result.computeIfAbsent(entry.getKey(), k -> new LinkedHashSet<>()).add(phrase);
                 }
             }

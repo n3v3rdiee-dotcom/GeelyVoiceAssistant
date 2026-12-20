@@ -132,6 +132,17 @@ public final class SettingsStore {
         prefs.edit().putInt("island_scale_percent", clamp(value, 100, 200)).apply();
     }
 
+    public static final int DEFAULT_CLOUD_TRANSPARENCY = 80;
+
+    // Keep the 0.7-beta storage format so existing profiles retain their appearance.
+    public int cloudOpacity() {
+        return clamp(prefs.getInt("cloud_opacity", 100 - DEFAULT_CLOUD_TRANSPARENCY), 0, 100);
+    }
+
+    public void setCloudTransparency(int percent) {
+        prefs.edit().putInt("cloud_opacity", 100 - clamp(percent, 0, 100)).apply();
+    }
+
     public boolean shortReplies() {
         return prefs.getBoolean("short_replies", false);
     }

@@ -9,12 +9,17 @@ import com.geely.voiceassistant.widget.VoiceWidgetVisibility;
 
 public final class ForegroundAppService extends AccessibilityService {
     private final Handler main = new Handler(Looper.getMainLooper());
-    private final Runnable scan = VoiceWidgetVisibility::refreshUnderVoice;
+    private boolean scanPending;
+    private final Runnable scan = () -> {
+        scanPending = false;
+        VoiceWidgetVisibility.refreshUnderVoice();
+        VoiceWidgetVisibility.recheckOverlay();
+    };
 
     @Override
     protected void onServiceConnected() {
         VoiceWidgetVisibility.attach(this);
-        VoiceWidgetVisibility.refreshUnderVoice();
+        scan.run();
     }
 
     @Override
@@ -27,8 +32,11 @@ public final class ForegroundAppService extends AccessibilityService {
         VoiceWidgetVisibility.noteForeground(
                 packageName == null ? null : packageName.toString(),
                 className == null ? null : className.toString());
-        main.removeCallbacks(scan);
-        main.postDelayed(scan, ScanDebounce.DEFAULT_GAP_MS);
+        // Frequent launcher updates must not postpone a pending visibility check forever.
+        if (!scanPending) {
+            scanPending = true;
+            main.postDelayed(scan, ScanDebounce.DEFAULT_GAP_MS);
+        }
     }
 
     @Override

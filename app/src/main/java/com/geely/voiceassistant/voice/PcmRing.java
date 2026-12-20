@@ -15,13 +15,18 @@ public final class PcmRing {
             return;
         }
         int limit = Math.min(count, pcm.length);
-        for (int i = 0; i < limit; i++) {
-            data[next] = pcm[i];
-            next = (next + 1) % data.length;
-            if (filled < data.length) {
-                filled++;
-            }
+        if (limit >= data.length) {
+            // This read replaces the entire history, including any older wrapped tail.
+            System.arraycopy(pcm, limit - data.length, data, 0, data.length);
+            next = 0;
+            filled = data.length;
+            return;
         }
+        int first = Math.min(limit, data.length - next);
+        System.arraycopy(pcm, 0, data, next, first);
+        if (first < limit) System.arraycopy(pcm, first, data, 0, limit - first);
+        next = (next + limit) % data.length;
+        filled = Math.min(data.length, filled + limit);
     }
 
     public synchronized void clear() {
@@ -33,9 +38,9 @@ public final class PcmRing {
     public synchronized short[] copy() {
         short[] out = new short[filled];
         int start = filled < data.length ? 0 : next;
-        for (int i = 0; i < filled; i++) {
-            out[i] = data[(start + i) % data.length];
-        }
+        int first = Math.min(filled, data.length - start);
+        System.arraycopy(data, start, out, 0, first);
+        if (first < filled) System.arraycopy(data, 0, out, first, filled - first);
         return out;
     }
 }

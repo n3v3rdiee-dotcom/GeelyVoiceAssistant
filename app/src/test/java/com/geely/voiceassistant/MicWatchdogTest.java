@@ -1,6 +1,6 @@
 package com.geely.voiceassistant;
 
-import com.geely.voiceassistant.voice.MicLevel;
+import com.geely.voiceassistant.voice.PcmStats;
 import com.geely.voiceassistant.voice.MicWatchdog;
 import com.geely.voiceassistant.voice.MicWatchdog.Reason;
 import org.junit.Test;
@@ -28,7 +28,7 @@ public class MicWatchdogTest {
     }
 
     @Test public void quietSamplesWithZeroRmsCountAsRealSignal() {
-        MicLevel level = MicLevel.of(new short[]{0, 0, -1, 0, 0, 0, 0, 0}, 8);
+        PcmStats level = PcmStats.of(new short[]{0, 0, -1, 0, 0, 0, 0, 0}, 8);
         assertEquals(0, level.rms);
         zeros(300);
         assertEquals(Reason.NONE, read(8, level.peak, true));

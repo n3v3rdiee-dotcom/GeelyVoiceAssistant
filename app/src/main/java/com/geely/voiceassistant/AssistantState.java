@@ -42,6 +42,12 @@ public final class AssistantState {
             this.workerAlive = workerAlive;
         }
 
+        boolean sameWidgetStatus(Snapshot previous) {
+            return previous != null && listening == previous.listening && recording == previous.recording
+                    && engineReady == previous.engineReady && error.equals(previous.error)
+                    && detail.equals(previous.detail);
+        }
+
         public String screenLine(boolean wakeEnabled, String wakePhrase) {
             if (workerExpected && !workerAlive) {
                 return error.isEmpty() ? "Рабочий поток голоса остановился" : error;

@@ -2,6 +2,7 @@ package com.geely.voiceassistant.car;
 
 /** Whole percentages and climate values. Never accept a prefix of the amount. */
 public final class RussianNumber {
+    private static final java.util.regex.Pattern DIGITS = java.util.regex.Pattern.compile("[0-9]{1,3}");
     private static final String[] SMALL = ("ноль один два три четыре пять шесть семь восемь девять "
             + "десять одиннадцать двенадцать тринадцать четырнадцать пятнадцать шестнадцать "
             + "семнадцать восемнадцать девятнадцать").split(" ");
@@ -10,7 +11,7 @@ public final class RussianNumber {
     private RussianNumber() {}
 
     public static Integer parse(String text) {
-        if (text.matches("[0-9]{1,3}")) return Integer.valueOf(text);
+        if (DIGITS.matcher(text).matches()) return Integer.valueOf(text);
         if ("сто".equals(text)) return 100;
         int at = text.indexOf(' ');
         if (at < 0) {

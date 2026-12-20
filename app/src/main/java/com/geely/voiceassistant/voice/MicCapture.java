@@ -24,8 +24,7 @@ public final class MicCapture {
     private long signalBuffers;
     private boolean failed;
     private String failure = "";
-    private MicLevel lastLevel = new MicLevel(0, 0, true);
-    private PcmStats lastStats = new PcmStats(0, 0, 0, 0, 0);
+    private PcmStats lastStats = PcmStats.EMPTY;
     private final PcmRing ring = BuildConfig.DEBUG ? new PcmRing(16000 * 3) : null;
 
     public boolean open(boolean noise, boolean echo) {
@@ -113,12 +112,11 @@ public final class MicCapture {
             fail("Микрофон перестал писать", SystemClock.elapsedRealtime());
             return AudioRecord.ERROR_INVALID_OPERATION;
         }
-        lastLevel = MicLevel.of(buffer, read);
         lastStats = PcmStats.of(buffer, read);
         if (ring != null) {
             ring.add(buffer, read);
         }
-        if (lastLevel.zero) {
+        if (lastStats.zero) {
             zeroBuffers++;
         } else if (read > 0) {
             signalBuffers++;
@@ -175,11 +173,11 @@ public final class MicCapture {
     }
 
     public int rms() {
-        return lastLevel.rms;
+        return lastStats.rms;
     }
 
     public int peak() {
-        return lastLevel.peak;
+        return lastStats.peak;
     }
 
     public PcmStats stats() {
@@ -193,8 +191,8 @@ public final class MicCapture {
     public String diagnostic(String partial, boolean wakeMatch) {
         return "recordingState=" + lastRecordingState
                 + " read=" + lastRead
-                + " rms=" + lastLevel.rms
-                + " peak=" + lastLevel.peak
+                + " rms=" + lastStats.rms
+                + " peak=" + lastStats.peak
                 + " min=" + lastStats.min
                 + " max=" + lastStats.max
                 + " mean=" + lastStats.mean

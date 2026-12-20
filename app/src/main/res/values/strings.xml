@@ -20,6 +20,7 @@
     <string name="setting_value">%1$s: %2$d</string>
     <string name="permission_prompt">Откройте помощник и разрешите доступ к микрофону</string>
     <string name="access_warning">Проверьте разрешения   ›\n%1$s</string>
+    <string name="favorite_label">%1$s  %2$s</string>
     <string name="guide_category">%1$s   %2$s   ·   %3$d</string>
     <string name="system_voice">Помощник  ·  %1$s\nСлужба  ·  %2$s\nМикрофон  ·  %3$s\nРаспознавание  ·  %4$s\nГолосовая активация  ·  %5$s</string>
     <string name="system_car">ECarX  ·  %1$s</string>

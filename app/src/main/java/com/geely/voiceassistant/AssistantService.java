@@ -97,7 +97,7 @@ public final class AssistantService extends Service {
     private boolean micFailureLogged;
     private String sessionHeard = "";
     private String lastWakeHeard = "";
-    private String lastPublished = "";
+    private AssistantState.Snapshot lastPublished;
     private final PollGate cabinPoll = new PollGate(500);
     private final WakeInput wakeInput = new WakeInput();
     private Event lastWakeStatus;
@@ -527,7 +527,7 @@ public final class AssistantService extends Service {
                             Log.i(TAG, "wake heard: " + heard);
                         }
                     }
-                    WakeTurn turn = WakeTurn.of(heard, settings.wakePhrase());
+                    WakeTurn turn = wakeInput.match(heard, settings.wakePhrase());
                     wakeMatch = turn.matched;
                     VoiceChain.noteWake(wakeMatch);
                     if (endpoint) {
@@ -935,7 +935,7 @@ public final class AssistantService extends Service {
             sessionLive = false;
             debugSession = false;
             AssistantState.noteListening(false);
-            lastPublished = "";
+            lastPublished = null;
             main.post(() -> {
                 usage.publishReply();
                 VoiceWidgetProvider.refresh(AssistantService.this);
@@ -961,17 +961,13 @@ public final class AssistantService extends Service {
 
     private void publishStatus() {
         AssistantState.Snapshot snapshot = AssistantState.snapshot();
-        String key = snapshot.listening + "|" + snapshot.recording + "|" + snapshot.engineReady
-                + "|" + snapshot.error + "|" + snapshot.detail;
-        if (key.equals(lastPublished)) {
-            return;
-        }
-        lastPublished = key;
+        if (snapshot.sameWidgetStatus(lastPublished)) return;
+        lastPublished = snapshot;
         VoiceWidgetProvider.refresh(this);
     }
 
     private void showIslandIfNeeded() {
-        if (!running || !toggle.showIsland() || VoiceWidgetProvider.isOnHome(this)) {
+        if (!running || !toggle.showIsland() || VoiceWidgetProvider.suppressListeningCloud(this)) {
             return;
         }
         Intent island = new Intent(this, ListeningActivity.class);

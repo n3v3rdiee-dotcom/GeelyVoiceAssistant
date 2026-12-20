@@ -99,6 +99,21 @@ public class BackupCodecTest {
         Assert.assertFalse(BackupCodec.valid(root));
     }
 
+    @Test public void cloudOpacitySupportsNewDefaultAndLegacyProfiles() throws Exception {
+        JSONObject prefs = new JSONObject();
+        JSONObject root = new JSONObject().put("format", BackupCodec.FORMAT).put("version", BackupCodec.VERSION)
+                .put("settings", prefs);
+        for (int opacity : new int[]{0, 20, 40, 100}) {
+            prefs.put("cloud_opacity", opacity);
+            Assert.assertTrue(BackupCodec.valid(root));
+            Assert.assertEquals(opacity, BackupCodec.allowedSettings(prefs).getInt("cloud_opacity"));
+        }
+        for (Object invalid : new Object[]{-1, 101, "20"}) {
+            prefs.put("cloud_opacity", invalid);
+            Assert.assertFalse(BackupCodec.valid(root));
+        }
+    }
+
     @Test public void extendedPreferencesAreStrictlyTyped() throws Exception {
         JSONObject settings = new JSONObject().put("cloud_animate", true).put("cloud_position", 2)
                 .put("cloud_opacity", 40).put("favorite_phrases", "[\"Температура\"]");

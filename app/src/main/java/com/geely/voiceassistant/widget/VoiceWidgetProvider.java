@@ -65,17 +65,14 @@ public class VoiceWidgetProvider extends AppWidgetProvider {
         super.onReceive(context, intent);
     }
 
-    public static boolean isOnHome(Context context) {
-        if (context == null) {
-            return false;
-        }
-        int[] ids = AppWidgetManager.getInstance(context)
-                .getAppWidgetIds(new ComponentName(context, VoiceWidgetProvider.class));
-        if (ids == null || ids.length == 0) {
-            return false;
-        }
-        Boolean onScreen = VoiceWidgetVisibility.widgetOnScreen();
-        return onScreen != null ? onScreen : VoiceWidgetVisibility.launcherUnderVoice();
+    public static boolean suppressListeningCloud(Context context) {
+        if (!isBound(context)) return false;
+        Boolean visible = VoiceWidgetVisibility.widgetOnScreen();
+        return preferWidget(visible, visible == null && VoiceWidgetVisibility.launcherUnderVoice());
+    }
+
+    static boolean preferWidget(Boolean visible, boolean launcherForeground) {
+        return visible != null ? visible : launcherForeground;
     }
 
     public static boolean isBound(Context context) {
@@ -131,6 +128,8 @@ public class VoiceWidgetProvider extends AppWidgetProvider {
         boolean listening = enabled && AssistantState.snapshot().listening;
         views.setViewVisibility(R.id.voiceWidgetMic, listening ? View.GONE : View.VISIBLE);
         views.setViewVisibility(R.id.voiceWidgetListen, listening ? View.VISIBLE : View.GONE);
+        // Keep the same accessible identifier when the microphone is replaced by the dot.
+        views.setContentDescription(R.id.voiceWidgetListen, context.getString(R.string.voice_widget_title));
         boolean shortcut = style.showShortcut(width);
         views.setViewVisibility(R.id.voiceWidgetShortcut, shortcut ? View.VISIBLE : View.GONE);
         if (shortcut) {

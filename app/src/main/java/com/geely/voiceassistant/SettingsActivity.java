@@ -478,6 +478,7 @@ public final class SettingsActivity extends Activity {
                     }
                     showHistory();
                 })), top(8));
+        org.json.JSONArray saved = unknown ? null : favorites();
         java.text.DateFormat format = java.text.DateFormat.getDateTimeInstance(
                 java.text.DateFormat.SHORT, java.text.DateFormat.MEDIUM);
         for (int i = 0; i < items.length(); i++) {
@@ -488,26 +489,29 @@ public final class SettingsActivity extends Activity {
                     + "\nДо текста " + item.optLong("listen") + " мс · выполнение " + item.optLong("route") + " мс";
             LinearLayout row = card(page, phrase, detail);
             row.addView(label(item.optString("reply")));
-            if (!unknown && !phrase.isEmpty()) row.addView(favoriteButton(phrase), top(6));
+            if (!unknown && !phrase.isEmpty()) row.addView(favoriteButton(phrase, saved), top(6));
         }
     }
 
-    private TextView favoriteButton(String phrase) {
+    private TextView favoriteButton(String phrase, org.json.JSONArray initial) {
         TextView item = button("", null);
-        Runnable draw = () -> {
-            org.json.JSONArray saved = favorites();
+        String clipped = UsageData.clip(phrase);
+        java.util.function.Consumer<org.json.JSONArray> draw = saved -> {
             boolean found = false;
             for (int i = 0; i < saved.length(); i++) {
-                if (UsageData.clip(phrase).equalsIgnoreCase(saved.optString(i))) found = true;
+                if (clipped.equalsIgnoreCase(saved.optString(i))) {
+                    found = true;
+                    break;
+                }
             }
             String title = "history".equals(section) ? (found ? "Убрать из избранного" : "В избранное") : phrase;
-            item.setText(String.format(Locale.ROOT, "%s  %s", found ? "★" : "☆", title));
+            item.setText(getString(R.string.favorite_label, found ? "★" : "☆", title));
         };
-        draw.run();
+        draw.accept(initial);
         item.setOnClickListener(v -> {
             favorite(phrase);
             if ("history".equals(section)) showHistory();
-            else draw.run();
+            else draw.accept(favorites());
         });
         return item;
     }
@@ -568,7 +572,8 @@ public final class SettingsActivity extends Activity {
             block.addView(examples);
             java.util.function.Consumer<Boolean> expand = open -> {
                 if (open && examples.getChildCount() == 0) {
-                    for (String phrase : phrases) examples.addView(favoriteButton(phrase), top(4));
+                    org.json.JSONArray saved = favorites();
+                    for (String phrase : phrases) examples.addView(favoriteButton(phrase, saved), top(4));
                 }
                 examples.setVisibility(open ? View.VISIBLE : View.GONE);
                 heading.setText(getString(R.string.guide_category, open ? "−" : "+", title, phrases.size()));
@@ -795,21 +800,25 @@ public final class SettingsActivity extends Activity {
         cloud.addView(seek("Размер облака, %", settings.islandScalePercent(), 100, 200,
                 settings::setIslandScalePercent));
         android.content.SharedPreferences prefs = settings.raw();
+        cloud.addView(hint("Чтобы облако не дублировало видимый виджет Atlas, включите службу помощника "
+                + "в специальных возможностях. Без этого доступа облако появляется при голосовой активации."));
+        cloud.addView(button("Проверить разрешения", v -> openChild("permissions")), top(6));
         cloud.addView(label("Положение"));
         cloud.addView(choice(new String[]{"Центр", "Сверху", "Снизу"}, prefs.getInt("cloud_position", 0),
                 n -> prefs.edit().putInt("cloud_position", n).apply()), top(6));
         cloud.addView(label("Цвет фона"));
         cloud.addView(choice(new String[]{"Графит", "Синий", "Мята"}, prefs.getInt("cloud_color", 0),
                 n -> prefs.edit().putInt("cloud_color", n).apply()), top(6));
-        cloud.addView(seek("Непрозрачность, %", prefs.getInt("cloud_opacity", 100), 40, 100,
-                n -> prefs.edit().putInt("cloud_opacity", n).apply()));
+        cloud.addView(seek("Прозрачность фона, %", 100 - settings.cloudOpacity(), 0, 100,
+                settings::setCloudTransparency));
+        cloud.addView(hint("При 100% видны только текст и микрофон."));
         cloud.addView(toggle("Прямоугольное облако", prefs.getBoolean("cloud_square", false),
                 on -> prefs.edit().putBoolean("cloud_square", on).apply()));
         cloud.addView(toggle("Пульсирующий микрофон", prefs.getBoolean("cloud_animate", false),
                 on -> prefs.edit().putBoolean("cloud_animate", on).apply()));
         cloud.addView(hint("Если системные анимации отключены, при прослушивании останется статичный индикатор."));
         cloud.addView(button("Сбросить настройки облака", v -> confirm("Сбросить настройки облака?",
-                "Вернутся графитовый фон, обычный размер и положение по центру.", "Сбросить", () -> {
+                "Вернутся графитовый фон с прозрачностью 80%, обычный размер и положение по центру.", "Сбросить", () -> {
                     prefs.edit().remove("cloud_position").remove("cloud_color").remove("cloud_opacity")
                             .remove("cloud_square").remove("cloud_animate").remove("island_scale_percent").apply();
                     showAppearance();
