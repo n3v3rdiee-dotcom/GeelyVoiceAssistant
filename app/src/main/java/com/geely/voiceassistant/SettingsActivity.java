@@ -40,9 +40,13 @@ import org.json.JSONObject;
 
 /** Grouped settings menu in the Atlas graphite layout. Every earlier control stays reachable. */
 public final class SettingsActivity extends Activity {
+    private static final int REQUEST_ACCESS = 23;
+    private final java.util.EnumMap<AppAccess, TextView> accessButtons = new java.util.EnumMap<>(AppAccess.class);
+    private boolean restartAfterGrant;
+    private static final int REQUEST_LOG = 22;
     private static final int REQUEST_BACKUP = 21;
     private static final String BACKUP_NAME = "geely-voice-assistant-backup.json";
-    private static final String EXTRA_SECTION = "section";
+    static final String EXTRA_SECTION = "section";
     private static final int ON_ACCENT = 0xFF071014;
     /** Atlas settings on this head unit use the same default interface scale. */
     private static final int SETTINGS_SCALE_TENTHS = 15;
@@ -53,6 +57,11 @@ public final class SettingsActivity extends Activity {
     private OnBackInvokedCallback backCallback;
     private TextToSpeech speechProbe;
     private int speechProbeGeneration;
+    private int healthGeneration;
+    private boolean healthNeedsRefresh;
+    private TextView journalInfo;
+    private Switch logging;
+    private final Runnable refreshJournal = this::refreshJournal;
 
     @Override
     protected void attachBaseContext(Context base) {
@@ -62,6 +71,7 @@ public final class SettingsActivity extends Activity {
             densityDpi = base.getResources().getDisplayMetrics().densityDpi;
         }
         configuration.densityDpi = Math.round(densityDpi * SETTINGS_SCALE_TENTHS / 10f);
+        Appearance.applyScale(base, configuration);
         super.attachBaseContext(base.createConfigurationContext(configuration));
     }
 
@@ -70,17 +80,30 @@ public final class SettingsActivity extends Activity {
         super.onCreate(savedInstanceState);
         settings = new SettingsStore(this);
         notificationAccess = NotificationAccess.enabled(this);
-        section = getIntent() == null ? null : getIntent().getStringExtra(EXTRA_SECTION);
+        section = savedInstanceState != null ? savedInstanceState.getString(EXTRA_SECTION)
+                : getIntent() == null ? null : getIntent().getStringExtra(EXTRA_SECTION);
         if (section == null || section.isEmpty()) {
             showMenu();
         } else {
             showSection(section);
         }
         if (Build.VERSION.SDK_INT >= 33) {
-            backCallback = this::navigateBack;
+            backCallback = this::leaveOrBack;
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                     OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCallback);
         }
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        state.putString(EXTRA_SECTION, section);
+    }
+
+    @Override protected void onPause() {
+        healthNeedsRefresh = "health".equals(section);
+        if (journalInfo != null) journalInfo.removeCallbacks(refreshJournal);
+        super.onPause();
     }
 
     @Override
@@ -103,6 +126,7 @@ public final class SettingsActivity extends Activity {
 
     private boolean navigateBack() {
         if (section != null && !section.isEmpty()) {
+            if (section.equals(getIntent().getStringExtra(EXTRA_SECTION))) return false;
             section = null;
             showMenu();
             return true;
@@ -119,7 +143,23 @@ public final class SettingsActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        if (notificationAccess != NotificationAccess.enabled(this)) {
+        if ("diagnostics".equals(section)) refreshJournal();
+        if ("health".equals(section) && healthNeedsRefresh) {
+            healthNeedsRefresh = false;
+            showHealth();
+        }
+        if ("permissions".equals(section)) {
+            refreshPermissions();
+            // Android can finish binding an accessibility service after this activity resumes.
+            getWindow().getDecorView().postDelayed(() -> {
+                if (!isDestroyed() && "permissions".equals(section)) refreshPermissions();
+            }, 900);
+            notificationAccess = NotificationAccess.enabled(this);
+            if (restartAfterGrant && AppAccess.MIC.status(this) == AppAccess.Status.GRANTED) {
+                AssistantService.startIfAllowed(this);
+            }
+            restartAfterGrant = false;
+        } else if (notificationAccess != NotificationAccess.enabled(this)) {
             recreate();
         }
     }
@@ -127,6 +167,12 @@ public final class SettingsActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQUEST_LOG) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                Diagnostics.save(data.getData());
+            }
+            return;
+        }
         if (requestCode != REQUEST_BACKUP || resultCode != RESULT_OK || data == null || data.getData() == null) {
             return;
         }
@@ -135,8 +181,12 @@ public final class SettingsActivity extends Activity {
 
     private void showMenu() {
         stopSpeechProbe();
+        if (journalInfo != null) journalInfo.removeCallbacks(refreshJournal);
+        journalInfo = null;
+        logging = null;
+        accessButtons.clear();
         LinearLayout page = page("Настройки");
-        page.addView(hint("Выберите группу. Каждый пункт открывает свои переключатели и кнопки."));
+        page.addView(menuRow("Что я умею", "Найти голосовую команду", () -> openSection("guide")));
 
         LinearLayout listening = group(page, "Слушание");
         listening.addView(menuRow("Активация", wakeSummary(), () -> openSection("wake")));
@@ -148,6 +198,10 @@ public final class SettingsActivity extends Activity {
         reply.addView(menuRow("Звук", audioSummary(), () -> openSection("sound")));
 
         LinearLayout system = group(page, "Система");
+        system.addView(menuRow("Проверить систему", "Микрофон, речь, ECarX и разрешения",
+                () -> openSection("health")));
+        system.addView(menuRow("Разрешения", "Микрофон, звонки, уведомления и специальные доступы",
+                () -> openSection("permissions")));
         system.addView(menuRow("Сервис", settings.autostart() ? "Запуск после загрузки включён" : "Запуск после загрузки выключен",
                 () -> openSection("service")));
         system.addView(menuRow("Приложения по умолчанию", "Браузер, плеер, навигация и звонки",
@@ -155,6 +209,8 @@ public final class SettingsActivity extends Activity {
         system.addView(menuRow("Оформление", "Графитовые экраны и карточка виджета", () -> openSection("appearance")));
 
         LinearLayout data = group(page, "Данные");
+        data.addView(menuRow("Журнал диагностики", Diagnostics.enabled() ? "Запись включена" : "Запись выключена",
+                () -> openSection("diagnostics")));
         data.addView(menuRow("Резервная копия", "Настройки, скрипты, личные данные и привязки",
                 () -> openSection("backup")));
     }
@@ -163,7 +219,13 @@ public final class SettingsActivity extends Activity {
         if (!"speech".equals(id)) {
             stopSpeechProbe();
         }
-        if ("wake".equals(id)) {
+        if ("guide".equals(id)) {
+            showGuide();
+        } else if ("health".equals(id)) {
+            showHealth();
+        } else if ("permissions".equals(id)) {
+            showPermissions();
+        } else if ("wake".equals(id)) {
             showWake();
         } else if ("recognition".equals(id)) {
             showRecognition();
@@ -175,12 +237,127 @@ public final class SettingsActivity extends Activity {
             showService();
         } else if ("appearance".equals(id)) {
             showAppearance();
+        } else if ("diagnostics".equals(id)) {
+            showDiagnostics();
         } else if ("backup".equals(id)) {
             showBackup();
         } else {
             section = null;
             showMenu();
         }
+    }
+
+    private void showGuide() {
+        LinearLayout page = page("Что я умею");
+        String help = !settings.assistantEnabled() ? "Помощник выключен. Включите его на главном экране."
+                : settings.wakeEnabled() ? "Скажите «" + settings.wakePhrase() + "», затем команду."
+                : "Нажмите «Говорить» на главном экране и произнесите команду.";
+        page.addView(hint(help + " Здесь показаны примеры включённых функций для выбранной модели. "
+                + "Нажатие на раздел только раскрывает список."));
+        EditText search = field("", "Поиск по командам и разделам");
+        search.setSingleLine();
+        search.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+        page.addView(search, top(10));
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        page.addView(list, top(12));
+        list.addView(hint("Готовим примеры команд…"));
+        Context app = getApplicationContext();
+        new Thread(() -> {
+            CommandGuide guide;
+            try {
+                guide = CommandGuide.load(app);
+            } catch (RuntimeException failure) {
+                runOnUiThread(() -> {
+                    list.removeAllViews();
+                    list.addView(hint("Не удалось загрузить примеры. Проверьте настройки модулей."));
+                });
+                return;
+            }
+            runOnUiThread(() -> {
+                if (isDestroyed() || !"guide".equals(section)) return;
+                renderGuide(list, guide, search.getText().toString());
+                search.addTextChangedListener(new android.text.TextWatcher() {
+                    @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+                    @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+                    @Override public void afterTextChanged(android.text.Editable value) {
+                        renderGuide(list, guide, value.toString());
+                    }
+                });
+            });
+        }, "gva-guide").start();
+    }
+
+    private void renderGuide(LinearLayout list, CommandGuide guide, String query) {
+        list.removeAllViews();
+        boolean search = !query.trim().isEmpty();
+        guide.search(query).forEach((title, phrases) -> {
+            LinearLayout block = cardShell();
+            TextView heading = Graphite.text(this, "", 16, Appearance.accent(this), true);
+            heading.setGravity(Gravity.CENTER_VERTICAL);
+            heading.setMinHeight(dp(48));
+            block.setPadding(dp(16), dp(4), dp(16), dp(4));
+            block.addView(heading);
+            TextView examples = Graphite.text(this, "«" + String.join("»\n«", phrases) + "»",
+                    15, Graphite.TEXT, false);
+            examples.setLineSpacing(dp(8), 1);
+            examples.setPadding(0, dp(6), 0, dp(12));
+            block.addView(examples);
+            java.util.function.Consumer<Boolean> expand = open -> {
+                examples.setVisibility(open ? View.VISIBLE : View.GONE);
+                heading.setText(getString(R.string.guide_category, open ? "−" : "+", title, phrases.size()));
+            };
+            expand.accept(search);
+            heading.setOnClickListener(v -> expand.accept(examples.getVisibility() != View.VISIBLE));
+            list.addView(block);
+        });
+        if (list.getChildCount() == 0) list.addView(hint(search
+                ? "Ничего не найдено. Попробуйте другое слово или проверьте включённые модули."
+                : "Нет доступных примеров. Включите нужные модули на главном экране."));
+    }
+
+    private void showHealth() {
+        stopSpeechProbe();
+        int generation = ++healthGeneration;
+        LinearLayout page = page("Проверка системы");
+        LinearLayout report = card(page, "Состояние помощника",
+                "Проверка читает состояние служб и данные автомобиля. Настройки машины не меняются.");
+        TextView voice = Graphite.text(this, "", 16, Graphite.TEXT, false);
+        voice.setPadding(0, dp(12), 0, dp(8));
+        TextView car = Graphite.text(this, "ECarX  ·  Проверка…", 16, Appearance.accent(this), true);
+        TextView speech = hint("Синтез речи  ·  Проверка…");
+        report.addView(voice);
+        report.addView(car);
+        report.addView(speech);
+        Runnable update = () -> {
+            AssistantState.Snapshot state = AssistantState.snapshot();
+            boolean enabled = settings.assistantEnabled();
+            voice.setText(getString(R.string.system_voice,
+                    !enabled ? "Выключен" : SystemHealth.ready(true, state) ? "Готов" : "Не готов",
+                    state.foreground && state.workerAlive ? "Работает" : "Остановлена",
+                    state.recording ? "Запись" : "Нет записи",
+                    state.engineReady ? "Готово" : "Не готово",
+                    enabled && settings.wakeEnabled() ? "Включена" : "Выключена"));
+            voice.setLineSpacing(dp(9), 1);
+        };
+        update.run();
+        SystemHealth.checkCar(this, value -> {
+            if (!isDestroyed() && generation == healthGeneration && "health".equals(section)) {
+                car.setText(getString(R.string.system_car, SystemHealth.carLabel(value)));
+                update.run();
+            }
+        });
+        if (settings.ttsEnabled()) probeSpeech(speech);
+        else speech.setText("Голосовые ответы  ·  Выключены");
+        String missing = SystemHealth.missing(this, settings);
+        report.addView(hint(!settings.assistantEnabled() ? "Включите помощника для проверки разрешений."
+                : missing.isEmpty() ? "Нужные разрешения выданы."
+                : "Нужны разрешения — " + missing));
+        report.addView(button("Проверить ещё раз", v -> showHealth()), top(10));
+        LinearLayout tools = group(page, "Помощь");
+        tools.addView(menuRow("Разрешения", "Проверить и изменить доступы", () -> openChild("permissions")));
+        tools.addView(menuRow("Сообщить о проблеме", "Записать и приложить журнал", () -> openChild("diagnostics")));
+        tools.addView(button("Скопировать сведения об устройстве", v -> copyInfo()), top(8));
     }
 
     private void showWake() {
@@ -280,7 +457,7 @@ public final class SettingsActivity extends Activity {
                 ? "Доступ к уведомлениям включён. Пауза музыки и команды плеера видят медиасессии."
                 : "Доступ к уведомлениям выключен. Без него пауза чужой музыки и команды плеера не видят медиасессии."));
         card.addView(button("Открыть доступ к уведомлениям",
-                v -> startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))), top(10));
+                v -> openSystem(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))), top(10));
     }
 
     private void showService() {
@@ -297,14 +474,229 @@ public final class SettingsActivity extends Activity {
                 v -> startActivity(new Intent(this, AppDefaultsActivity.class))), top(10));
     }
 
+    private void showDialogBox(AlertDialog.Builder builder) {
+        AlertDialog dialog = builder.show();
+        int width = getWindow().getDecorView().getWidth();
+        if (width > 0 && dialog.getWindow() != null) {
+            dialog.getWindow().setLayout(Math.min(width * 9 / 10, dp(620)), ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+    }
+
+    private void applyAppearance(int index, boolean large) {
+        if (index != Appearance.selected(this) || large != Appearance.large(this)) {
+            Appearance.save(this, index, large);
+            recreate();
+        }
+    }
+
     private void showAppearance() {
         LinearLayout page = page("Оформление");
-        card(page, "Экраны",
-                "Экраны графитовые, под портрет 1440×1920, с нижним отступом под климатическую панель. Светлой темы нет. Карточка виджета берёт тему у Atlas Launcher. Размер текста карточки задаётся при добавлении виджета.");
+        LinearLayout screen = card(page, "Главный экран и настройки",
+                "Размер текста и цвет кнопок не меняют виджет Atlas и облако прослушивания.");
+        screen.addView(label("Размер текста"));
+        screen.addView(choice(new String[]{"Обычный", "Крупный"}, Appearance.large(this) ? 1 : 0,
+                index -> applyAppearance(Appearance.selected(this), index == 1)), top(8));
+        screen.addView(label("Цвет акцента"), top(12));
+        screen.addView(choice(new String[]{"Голубой", "Мятный", "Песочный"}, Appearance.selected(this),
+                index -> applyAppearance(index, Appearance.large(this))), top(8));
+        screen.addView(button("Вернуть стандартное оформление", v -> showDialogBox(new AlertDialog.Builder(this)
+                .setTitle("Сбросить оформление?")
+                .setMessage("Будут восстановлены обычный размер текста и голубой цвет кнопок.")
+                .setNegativeButton("Отмена", null)
+                .setPositiveButton("Сбросить", (dialog, which) -> applyAppearance(0, false)))), top(12));
         LinearLayout cloud = card(page, "Облако «Слушаю»",
                 "Размер плавающего облака, когда карточка виджета не на экране. 100 — текущий размер.");
         cloud.addView(seek("Размер облака, %", settings.islandScalePercent(), 100, 200,
                 settings::setIslandScalePercent));
+    }
+
+    private void showPermissions() {
+        LinearLayout page = page("Разрешения");
+        page.addView(hint("Для голосовых команд нужен микрофон. Остальные разрешения нужны только для отдельных функций."));
+        accessButtons.clear();
+        LinearLayout group = group(page, "Голос и уведомления");
+        for (AppAccess access : AppAccess.values()) {
+            if (access == AppAccess.CONTACTS) group = group(page, "Звонки");
+            if (access == AppAccess.MEDIA) group = group(page, "Специальный доступ");
+            LinearLayout row = new LinearLayout(this);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(0, dp(8), 0, dp(8));
+            LinearLayout info = new LinearLayout(this);
+            info.setOrientation(LinearLayout.VERTICAL);
+            info.addView(Graphite.text(this, access.title, 16, Graphite.TEXT, true));
+            info.addView(hint(access.purpose));
+            row.addView(info, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            TextView action = button("", v -> requestAccess(access));
+            action.setMinHeight(dp(48));
+            action.setMinWidth(dp(126));
+            action.setMaxWidth(dp(156));
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            params.leftMargin = dp(10);
+            row.addView(action, params);
+            group.addView(row);
+            accessButtons.put(access, action);
+        }
+        page.addView(button("Открыть настройки приложения", v -> openSystem(AppAccess.details(this))), top(8));
+        refreshPermissions();
+    }
+
+    private void refreshPermissions() {
+        for (AppAccess access : accessButtons.keySet()) {
+            TextView button = accessButtons.get(access);
+            AppAccess.Status status = access.status(this);
+            boolean granted = status == AppAccess.Status.GRANTED;
+            String label = switch (status) {
+                case GRANTED -> "Разрешено";
+                case INACTIVE -> "Доступ есть. Служба остановлена";
+                case MISSING -> "Разрешить";
+                case UNKNOWN -> "Проверить";
+            };
+            button.setText(label);
+            button.setContentDescription(access.title + ". " + label);
+            button.setTextColor(granted ? 0xffa0dfb6 : Graphite.TEXT);
+            button.setBackground(rounded(granted ? 0xff213a30 : 0xff435d71, 8));
+        }
+    }
+
+    private void requestAccess(AppAccess access) {
+        restartAfterGrant = access == AppAccess.MIC && access.status(this) == AppAccess.Status.MISSING;
+        try {
+            if (access.canPrompt(this)) {
+                requestPermissions(new String[]{access.runtimePermission()}, REQUEST_ACCESS);
+                return;
+            }
+        } catch (RuntimeException unsupported) {
+            // Some head units expose only the package settings page.
+        }
+        openSystem(access.settings(this));
+    }
+
+    private void openSystem(Intent intent) {
+        try {
+            startActivity(intent);
+        } catch (RuntimeException unavailable) {
+            try {
+                startActivity(AppAccess.details(this));
+            } catch (RuntimeException missing) {
+                Toast.makeText(this, "Системные настройки недоступны на этом устройстве", Toast.LENGTH_LONG).show();
+            }
+        }
+    }
+
+    @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(code, permissions, results);
+        if (code != REQUEST_ACCESS) return;
+        refreshPermissions();
+        if (results.length > 0 && permissions.length > 0
+                && results[0] != android.content.pm.PackageManager.PERMISSION_GRANTED
+                && !shouldShowRequestPermissionRationale(permissions[0])) {
+            showDialogBox(new AlertDialog.Builder(this)
+                    .setTitle("Доступ не предоставлен")
+                    .setMessage("Android больше не показывает запрос. Измените разрешение в настройках приложения.")
+                    .setNegativeButton("Отмена", null)
+                    .setPositiveButton("Настройки", (dialog, which) -> {
+                        restartAfterGrant = android.Manifest.permission.RECORD_AUDIO.equals(permissions[0]);
+                        openSystem(AppAccess.details(this));
+                    }));
+        }
+    }
+
+    private void showDiagnostics() {
+        LinearLayout page = page("Журнал диагностики");
+        LinearLayout log = card(page, "Запись событий",
+                "Включите запись, повторите проблему и выключите запись. "
+                + "Запись продолжается после перезапуска приложения до отключения или окончания таймера.");
+        logging = toggle("Записывать события", Diagnostics.enabled(), value -> {
+            Diagnostics.setEnabled(value);
+            refreshJournal();
+        });
+        log.addView(logging);
+        log.addView(toggle("Остановить автоматически через 30 минут", Diagnostics.timed(), value -> {
+            Diagnostics.setTimed(value);
+            refreshJournal();
+        }));
+        journalInfo = hint("");
+        journalInfo.setTextColor(Appearance.accent(this));
+        log.addView(journalInfo);
+        refreshJournal();
+        log.addView(hint("До 512 КБ на устройстве. Старые события удаляются автоматически. "
+                + "Аудио, текст команд, ответы, контакты и адреса не записываются."));
+        LinearLayout report = card(page, "Отчёт для поддержки",
+                "В TXT входят время событий, версии приложения и Android, модель автомобиля, состояние помощника и разрешений. "
+                + "Прикрепите файл к сообщению и укажите примерное время сбоя. Отправка только вручную.");
+        report.addView(button("Сохранить TXT", v -> Diagnostics.whenNotEmpty(this::saveJournal)), top(8));
+        report.addView(button("Сообщить о проблеме", v -> shareJournal()), top(8));
+        report.addView(button("Скопировать сведения об устройстве", v -> copyInfo()), top(8));
+        report.addView(button("Очистить журнал", v -> showDialogBox(new AlertDialog.Builder(this)
+                .setTitle("Очистить журнал?")
+                .setMessage("События в приложении будут удалены. Сохранённые вами файлы останутся.")
+                .setNegativeButton("Отмена", null)
+                .setPositiveButton("Очистить", (dialog, which) -> {
+                    Diagnostics.clear();
+                    refreshJournal();
+                }))), top(8));
+    }
+
+    private void refreshJournal() {
+        if (journalInfo == null || !"diagnostics".equals(section)) return;
+        TextView target = journalInfo;
+        target.removeCallbacks(refreshJournal);
+        boolean active = Diagnostics.enabled();
+        if (logging.isChecked() != active) {
+            logging.setChecked(active);
+            return;
+        }
+        long stop = Diagnostics.stopAt();
+        Diagnostics.stats((bytes, last) -> {
+            if (target != journalInfo || isDestroyed()) return;
+            java.text.DateFormat time = android.text.format.DateFormat.getTimeFormat(this);
+            String stamp = last == 0 ? "Нет событий" : "Последняя запись "
+                    + android.text.format.DateFormat.getDateFormat(this).format(new java.util.Date(last))
+                    + " " + time.format(new java.util.Date(last));
+            String timer = stop > 0 ? "   ·   До " + time.format(new java.util.Date(stop)) : "";
+            target.setText(getString(R.string.journal_details, android.text.format.Formatter.formatFileSize(this, bytes), stamp, timer));
+        });
+        if (active) target.postDelayed(refreshJournal, 2000);
+    }
+
+    private void copyInfo() {
+        String info = "GeelyVoiceAssistant " + BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE
+                + ") " + BuildConfig.BUILD_TYPE + "\nAndroid " + Build.VERSION.RELEASE
+                + " (API " + Build.VERSION.SDK_INT + ")\n" + Build.MANUFACTURER + " " + Build.MODEL
+                + "\nПрофиль автомобиля — " + settings.carModel();
+        getSystemService(android.content.ClipboardManager.class)
+                .setPrimaryClip(android.content.ClipData.newPlainText("GeelyVoiceAssistant", info));
+        Toast.makeText(this, "Сведения скопированы", Toast.LENGTH_SHORT).show();
+    }
+
+    private void saveJournal() {
+        if (isFinishing() || isDestroyed()) return;
+        try {
+            startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("text/plain")
+                    .putExtra(Intent.EXTRA_TITLE, Diagnostics.filename()), REQUEST_LOG);
+        } catch (RuntimeException error) {
+            Toast.makeText(this, "Нет выбора файлов. Попробуйте поделиться журналом.", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void shareJournal() {
+        Diagnostics.share(uri -> {
+            if (isFinishing() || isDestroyed()) return;
+            Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain")
+                    .putExtra(Intent.EXTRA_SUBJECT, "GeelyVoiceAssistant " + BuildConfig.VERSION_NAME)
+                    .putExtra(Intent.EXTRA_TEXT, "Что произошло и когда?\n\nКакой результат ожидали?\n")
+                    .putExtra(Intent.EXTRA_STREAM, uri)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            send.setClipData(android.content.ClipData.newRawUri("Журнал диагностики", uri));
+            try {
+                startActivity(Intent.createChooser(send, "Сообщить о проблеме"));
+            } catch (RuntimeException error) {
+                Toast.makeText(this, "Не удалось открыть меню отправки. Сохраните TXT.", Toast.LENGTH_LONG).show();
+            }
+        });
     }
 
     private void showBackup() {
@@ -314,6 +706,10 @@ public final class SettingsActivity extends Activity {
         card.addView(button("Выгрузить копию", v -> exportBackup()), top(8));
         card.addView(button("Загрузить копию", v -> confirmImportSaved()), top(8));
         card.addView(button("Загрузить копию из файла", v -> pickBackup()), top(8));
+    }
+
+    private void openChild(String id) {
+        startActivity(new Intent(this, SettingsActivity.class).putExtra(EXTRA_SECTION, id));
     }
 
     private void openSection(String id) {
@@ -379,7 +775,7 @@ public final class SettingsActivity extends Activity {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setPadding(dp(20), dp(18), dp(20), dp(18));
-        card.setBackground(rounded(Graphite.CARD, 8));
+        card.setBackground(rounded(Graphite.CARD, 14));
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         params.bottomMargin = dp(12);
@@ -404,7 +800,7 @@ public final class SettingsActivity extends Activity {
             texts.addView(detail);
         }
         row.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        row.addView(Graphite.text(this, "›", 22, Graphite.ACCENT, false));
+        row.addView(Graphite.text(this, "›", 22, Appearance.accent(this), false));
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         if (((LinearLayout) row.getParent()) != null) {
@@ -428,6 +824,7 @@ public final class SettingsActivity extends Activity {
 
     private Switch toggle(String label, boolean checked, BoolSink sink) {
         Switch view = new Switch(this);
+        view.setMinHeight(dp(48));
         view.setText(label);
         view.setTextColor(Graphite.TEXT);
         view.setTextSize(15);
@@ -445,7 +842,8 @@ public final class SettingsActivity extends Activity {
             int index = i;
             TextView segment = Graphite.text(this, options[i], 14, Graphite.TEXT, false);
             segment.setGravity(Gravity.CENTER);
-            segment.setMaxLines(1);
+            segment.setMinHeight(dp(48));
+            segment.setMaxLines(2);
             segment.setPadding(dp(8), dp(11), dp(8), dp(11));
             segment.setClickable(true);
             paintSegment(segment, i == selected);
@@ -466,12 +864,13 @@ public final class SettingsActivity extends Activity {
     }
 
     private void paintSegment(TextView segment, boolean selected) {
-        segment.setBackground(rounded(selected ? Graphite.ACCENT : Graphite.RAISED, 8));
+        segment.setBackground(rounded(selected ? Appearance.accent(this) : Graphite.RAISED, 8));
         segment.setTextColor(selected ? ON_ACCENT : Graphite.TEXT);
     }
 
     private TextView button(String label, View.OnClickListener click) {
         TextView button = Graphite.text(this, label, 14, Graphite.TEXT, false);
+        button.setMinHeight(dp(48));
         button.setGravity(Gravity.CENTER);
         button.setPadding(dp(16), dp(12), dp(16), dp(12));
         button.setBackground(rounded(Graphite.RAISED, 8));
@@ -577,12 +976,11 @@ public final class SettingsActivity extends Activity {
             Toast.makeText(this, "Сохранённой копии нет", Toast.LENGTH_SHORT).show();
             return;
         }
-        new AlertDialog.Builder(this)
+        showDialogBox(new AlertDialog.Builder(this)
                 .setTitle("Загрузить копию")
                 .setMessage("Текущие настройки, скрипты, личные данные и привязки будут заменены.")
                 .setNegativeButton("Отмена", null)
-                .setPositiveButton("Загрузить", (dialog, which) -> importFile(file))
-                .show();
+                .setPositiveButton("Загрузить", (dialog, which) -> importFile(file)));
     }
 
     private void pickBackup() {
@@ -653,10 +1051,7 @@ public final class SettingsActivity extends Activity {
     }
 
     private GradientDrawable rounded(int color, int radiusDp) {
-        GradientDrawable background = new GradientDrawable();
-        background.setColor(color);
-        background.setCornerRadius(dp(radiusDp));
-        return background;
+        return Appearance.surface(this, color, radiusDp);
     }
 
     private int dp(int value) {

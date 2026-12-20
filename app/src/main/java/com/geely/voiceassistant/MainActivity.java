@@ -8,7 +8,6 @@ import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
-import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -41,6 +40,14 @@ public final class MainActivity extends Activity {
     private SettingsStore settings;
     private TextView status;
     private TextView result;
+    private TextView micBadge;
+    private TextView engineBadge;
+    private TextView carBadge;
+    private TextView warning;
+    private TextView talk;
+    private int carGeneration;
+    private int accent;
+    private boolean largeText;
     private LinearLayout modules;
     private Spinner carModel;
     private boolean bindingCarModel;
@@ -55,6 +62,7 @@ public final class MainActivity extends Activity {
             densityDpi = base.getResources().getDisplayMetrics().densityDpi;
         }
         configuration.densityDpi = Math.round(densityDpi * HOME_SCALE_TENTHS / 10f);
+        Appearance.applyScale(base, configuration);
         super.attachBaseContext(base.createConfigurationContext(configuration));
     }
 
@@ -62,20 +70,19 @@ public final class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         settings = new SettingsStore(this);
+        accent = Appearance.accent(this);
+        largeText = Appearance.large(this);
         LinearLayout page = page();
 
-        LinearLayout session = card(page, "Сессия", "Состояние помощника и последний ответ.");
-        status = Graphite.text(this, "", 16, Graphite.TEXT, true);
-        session.addView(status);
-        result = Graphite.text(this, "", 14, Graphite.MUTED, false);
-        result.setPadding(0, dp(6), 0, 0);
-        session.addView(result);
-        session.addView(accentButton("Говорить", v -> startListen()), top(12));
-
-        LinearLayout assistant = card(page, "Помощник",
-                "Выключение останавливает слушание. Виджет сообщает, что помощник недоступен.");
+        LinearLayout session = cardShell();
+        page.addView(session);
+        LinearLayout headline = new LinearLayout(this);
+        headline.setGravity(Gravity.CENTER_VERTICAL);
+        status = Graphite.text(this, "", 19, Graphite.TEXT, true);
+        headline.addView(status, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         assistantSwitch = new Switch(this);
-        assistantSwitch.setText("Включён");
+        assistantSwitch.setContentDescription("Голосовой помощник");
+        assistantSwitch.setMinHeight(dp(48));
         assistantSwitch.setTextColor(Graphite.TEXT);
         assistantSwitch.setTextSize(15);
         assistantSwitch.setOnCheckedChangeListener((button, checked) -> {
@@ -83,14 +90,37 @@ public final class MainActivity extends Activity {
                 return;
             }
             AssistantService.setAssistantEnabled(this, checked);
-            refreshStatus();
+            renderStatus();
+            updateWarning();
         });
-        assistant.addView(assistantSwitch, top(4));
+        headline.addView(assistantSwitch);
+        session.addView(headline);
         bindAssistantSwitch();
+        LinearLayout indicators = new LinearLayout(this);
+        session.addView(indicators, top(8));
+        micBadge = badge(indicators);
+        engineBadge = badge(indicators);
+        carBadge = badge(indicators);
+        carBadge.setOnClickListener(v -> openSection("health"));
+        warning = Graphite.text(this, "", 14, 0xffffd699, true);
+        warning.setPadding(dp(14), dp(12), dp(14), dp(12));
+        warning.setMinHeight(dp(48));
+        warning.setBackground(rounded(0xff403326, 10));
+        warning.setOnClickListener(v -> openSection("permissions"));
+        session.addView(warning, top(12));
+        result = Graphite.text(this, "", 15, Graphite.MUTED, false);
+        session.addView(result, top(12));
+        talk = accentButton("Говорить", v -> startListen());
+        session.addView(talk, top(12));
 
-        LinearLayout car = card(page, "Модель автомобиля",
-                "Команды климата и кузова идут по выбранной модели.");
-        carModel = new Spinner(this);
+        LinearLayout shortcuts = new LinearLayout(this);
+        page.addView(shortcuts);
+        quickLink(shortcuts, "Что я умею", "Примеры команд", "guide");
+        quickLink(shortcuts, "Проверить систему", "Состояние и доступы", "health");
+        quickLink(shortcuts, "Журнал", "Отчёт о проблеме", "diagnostics");
+
+        LinearLayout car = card(page, "Модель автомобиля", null);
+        carModel = new Spinner(this);        carModel = new Spinner(this);
         carModel.setAdapter(carModelAdapter());
         carModel.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
             @Override
@@ -101,7 +131,11 @@ public final class MainActivity extends Activity {
                 if (bindingCarModel) {
                     return;
                 }
-                settings.setCarModel(carModelId(position));
+                String selected = carModelId(position);
+                if (!selected.equals(settings.carModel())) {
+                    settings.setCarModel(selected);
+                    checkCar();
+                }
             }
 
             @Override public void onNothingSelected(android.widget.AdapterView<?> parent) { }
@@ -110,7 +144,7 @@ public final class MainActivity extends Activity {
         bindCarModel();
 
         LinearLayout app = group(page, "Приложение");
-        app.addView(menuRow("Настройки", "Слушание, ответ, служба и копия",
+        app.addView(menuRow("Настройки", "Голос, разрешения, журнал и резервная копия",
                 () -> startActivity(new Intent(this, SettingsActivity.class))));
         app.addView(menuRow("Диагностика микрофона", "Проверка записи и распознавания",
                 () -> startActivity(new Intent(this, MicAsrDiagnosticActivity.class))));
@@ -134,7 +168,12 @@ public final class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (accent != Appearance.accent(this) || largeText != Appearance.large(this)) {
+            recreate();
+            return;
+        }
         refresh();
+        checkCar();
         bindCarModel();
         bindAssistantSwitch();
         startServiceSafe();
@@ -144,22 +183,97 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onPause() {
+        carGeneration++;
         main.removeCallbacks(refreshStatus);
         super.onPause();
     }
 
+    private void openSection(String section) {
+        startActivity(new Intent(this, SettingsActivity.class).putExtra(SettingsActivity.EXTRA_SECTION, section));
+    }
+
+    private void quickLink(LinearLayout parent, String title, String subtitle, String section) {
+        LinearLayout link = cardShell();
+        link.setGravity(Gravity.CENTER_VERTICAL);
+        link.setPadding(dp(12), dp(14), dp(12), dp(14));
+        link.addView(Graphite.text(this, title, 16, accent, true));
+        link.addView(Graphite.text(this, subtitle, 13, Graphite.MUTED, false), top(5));
+        link.setOnClickListener(v -> openSection(section));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1);
+        if (parent.getChildCount() > 0) params.leftMargin = dp(10);
+        params.bottomMargin = dp(12);
+        parent.addView(link, params);
+    }
+
+    private TextView badge(LinearLayout parent) {
+        TextView label = Graphite.text(this, "", 14, Graphite.MUTED, true);
+        label.setGravity(Gravity.CENTER);
+        label.setMinHeight(dp(56));
+        label.setBackground(rounded(Graphite.RAISED, 10));
+        label.setPadding(dp(4), dp(8), dp(4), dp(8));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1);
+        if (parent.getChildCount() > 0) params.leftMargin = dp(8);
+        parent.addView(label, params);
+        return label;
+    }
+
+    private void paint(TextView view, String text, int color) {
+        if (!text.contentEquals(view.getText())) view.setText(text);
+        if (view.getCurrentTextColor() != color) view.setTextColor(color);
+    }
+
+    private void checkCar() {
+        int generation = ++carGeneration;
+        displayCar(SystemHealth.Car.CHECKING);
+        SystemHealth.checkCar(this, state -> {
+            if (generation == carGeneration && !isDestroyed()) displayCar(state);
+        });
+    }
+
+    private void displayCar(SystemHealth.Car state) {
+        int color = state == SystemHealth.Car.READY ? 0xff9adbb9
+                : state == SystemHealth.Car.DISABLED || state == SystemHealth.Car.CHECKING
+                ? Graphite.MUTED : 0xffffc17b;
+        paint(carBadge, "ECarX\n" + SystemHealth.carLabel(state), color);
+    }
+
+    private void updateWarning() {
+        String missing = SystemHealth.missing(this, settings);
+        warning.setVisibility(missing.isEmpty() ? View.GONE : View.VISIBLE);
+        warning.setText(getString(R.string.access_warning, missing));
+    }
+
     private void refreshStatus() {
-        if (status == null) {
-            return;
-        }
-        status.setText(screenStatus());
+        renderStatus();
         main.postDelayed(refreshStatus, 400);
     }
 
-    private void refresh() {
-        status.setText(screenStatus());
+    private void renderStatus() {
+        AssistantState.Snapshot state = AssistantState.snapshot();
+        boolean on = settings.assistantEnabled();
+        boolean ready = SystemHealth.ready(on, state);
+        int ok = 0xff9adbb9;
+        int pending = on ? 0xffffc17b : Graphite.MUTED;
+        String message = !on ? "Помощник выключен" : state.listening ? "Слушаю…"
+                : ready ? (settings.wakeEnabled() ? "Скажите «" + settings.wakePhrase() + "»" : "Активация по кнопке")
+                : state.screenLine(settings.wakeEnabled(), settings.wakePhrase());
+        paint(status, message, state.listening ? accent : ready ? Graphite.TEXT : pending);
+        paint(micBadge, "Микрофон\n" + (!on ? "Выключен" : state.recording ? "Запись" : "Нет записи"),
+                on && state.recording ? ok : pending);
+        paint(engineBadge, "Распознавание\n" + (!on ? "Отключено" : state.engineReady ? "Готово" : "Не готово"),
+                on && state.engineReady ? ok : pending);
         String last = settings.lastResult();
-        result.setText(last == null || last.isEmpty() ? "Последнего ответа ещё нет" : last);
+        result.setVisibility(last.isEmpty() ? View.GONE : View.VISIBLE);
+        paint(result, "Последний ответ  ·  " + last, Graphite.MUTED);
+        talk.setEnabled(on);
+        talk.setAlpha(on ? 1f : 0.45f);
+        String action = state.listening ? "Остановить" : "Говорить";
+        if (!action.contentEquals(talk.getText())) talk.setText(action);
+    }
+
+    private void refresh() {
+        renderStatus();
+        updateWarning();
         modules.removeAllViews();
         CommandRouter router = new CommandRouter(this, settings, new UserLibrary(this), new CarAdapter(this));
         for (CommandModule module : router.homeModules()) {
@@ -177,12 +291,18 @@ public final class MainActivity extends Activity {
         card.addView(detail);
         if (canToggle) {
             Switch toggle = new Switch(this);
-            toggle.setText("Включён");
+            toggle.setText(settings.moduleEnabled(id) ? "Включён" : "Выключен");
+            toggle.setMinHeight(dp(48));
             toggle.setTextColor(Graphite.TEXT);
             toggle.setTextSize(15);
             toggle.setChecked(settings.moduleEnabled(id));
             toggle.setPadding(0, dp(6), 0, dp(4));
-            toggle.setOnCheckedChangeListener((button, checked) -> settings.setModuleEnabled(id, checked));
+            toggle.setOnCheckedChangeListener((button, checked) -> {
+                settings.setModuleEnabled(id, checked);
+                button.setText(checked ? "Включён" : "Выключен");
+                updateWarning();
+                if ("car".equals(id)) checkCar();
+            });
             card.addView(toggle);
         }
         card.addView(menuRow("Настройки модуля", "Открыть параметры этого модуля", () -> openModule(id)));
@@ -263,13 +383,6 @@ public final class MainActivity extends Activity {
         startActivity(new Intent(this, screen));
     }
 
-    private String screenStatus() {
-        if (!settings.assistantEnabled()) {
-            return "Помощник недоступен";
-        }
-        return AssistantState.snapshot().screenLine(settings.wakeEnabled(), settings.wakePhrase());
-    }
-
     private void bindAssistantSwitch() {
         if (assistantSwitch == null) {
             return;
@@ -297,18 +410,8 @@ public final class MainActivity extends Activity {
 
     private void requestNeeded() {
         List<String> needed = new ArrayList<String>();
-        List<String> permissions = new ArrayList<String>();
-        permissions.add(Manifest.permission.RECORD_AUDIO);
-        if (Build.VERSION.SDK_INT >= 33) {
-            permissions.add(Manifest.permission.POST_NOTIFICATIONS);
-        }
-        permissions.add(Manifest.permission.READ_CONTACTS);
-        permissions.add(Manifest.permission.CALL_PHONE);
-        permissions.add(Manifest.permission.READ_PHONE_STATE);
-        for (String permission : permissions) {
-            if (checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) {
-                needed.add(permission);
-            }
+        for (AppAccess access : new AppAccess[]{AppAccess.MIC, AppAccess.NOTIFICATIONS}) {
+            if (access.canPrompt(this)) needed.add(access.runtimePermission());
         }
         if (!needed.isEmpty()) {
             requestPermissions(needed.toArray(new String[0]), 11);
@@ -339,12 +442,14 @@ public final class MainActivity extends Activity {
         root.setBackgroundColor(Graphite.BG);
 
         LinearLayout header = new LinearLayout(this);
-        header.setOrientation(LinearLayout.VERTICAL);
-        header.setPadding(dp(24), dp(16), dp(24), dp(12));
-        header.addView(Graphite.text(this, "GeelyVoiceAssistant", 24, Graphite.TEXT, true));
-        TextView subtitle = Graphite.text(this, "Голосовой помощник", 13, Graphite.MUTED, false);
-        subtitle.setPadding(0, dp(4), 0, 0);
-        header.addView(subtitle);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(dp(24), dp(16), dp(24), dp(16));
+        header.addView(Graphite.text(this, "Голосовой помощник", 24, Graphite.TEXT, true),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView version = Graphite.text(this, versionName(), 14, accent, true);
+        version.setBackground(rounded(Graphite.RAISED, 12));
+        version.setPadding(dp(12), dp(6), dp(12), dp(6));
+        header.addView(version);
         root.addView(header);
 
         ScrollView scroll = new ScrollView(this);
@@ -385,7 +490,7 @@ public final class MainActivity extends Activity {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setPadding(dp(20), dp(18), dp(20), dp(18));
-        card.setBackground(rounded(Graphite.CARD, 8));
+        card.setBackground(rounded(Graphite.CARD, 14));
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         params.bottomMargin = dp(12);
@@ -410,7 +515,7 @@ public final class MainActivity extends Activity {
             texts.addView(detail);
         }
         row.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        row.addView(Graphite.text(this, "›", 22, Graphite.ACCENT, false));
+        row.addView(Graphite.text(this, "›", 22, accent, false));
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         params.topMargin = dp(8);
@@ -423,7 +528,7 @@ public final class MainActivity extends Activity {
         button.setTypeface(Typeface.DEFAULT_BOLD);
         button.setGravity(Gravity.CENTER);
         button.setPadding(0, dp(14), 0, dp(14));
-        button.setBackground(rounded(Graphite.ACCENT, 10));
+        button.setBackground(rounded(accent, 10));
         button.setClickable(true);
         button.setOnClickListener(click);
         return button;
@@ -437,10 +542,7 @@ public final class MainActivity extends Activity {
     }
 
     private GradientDrawable rounded(int color, int radiusDp) {
-        GradientDrawable background = new GradientDrawable();
-        background.setColor(color);
-        background.setCornerRadius(dp(radiusDp));
-        return background;
+        return Appearance.surface(this, color, radiusDp);
     }
 
     private int dp(int value) {

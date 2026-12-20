@@ -1,5 +1,7 @@
 package com.geely.voiceassistant;
 
+import com.geely.voiceassistant.Diagnostics.Event;
+
 /**
  * Single status for the microphone service, the main screen, and the widget.
  * A successful startForegroundService call is only a request.
@@ -112,6 +114,7 @@ public final class AssistantState {
     }
 
     public static synchronized void notePermissionMissing() {
+        Diagnostics.record(Event.MIC_PERMISSION_MISSING);
         startRequested = false;
         startAccepted = false;
         listening = false;
@@ -129,6 +132,7 @@ public final class AssistantState {
     }
 
     public static synchronized void noteStartBlocked(String reason) {
+        Diagnostics.record(Event.START_BLOCKED);
         startRequested = true;
         startAccepted = false;
         created = false;
@@ -141,6 +145,7 @@ public final class AssistantState {
     }
 
     public static synchronized void noteCreated() {
+        Diagnostics.record(Event.SERVICE_CREATED);
         created = true;
         detail = "Служба создана, передний план ещё не подтверждён";
     }
@@ -154,6 +159,7 @@ public final class AssistantState {
     }
 
     public static synchronized void noteForegroundBlocked(String reason) {
+        Diagnostics.record(Event.FOREGROUND_BLOCKED);
         foreground = false;
         recording = false;
         listening = false;
@@ -162,6 +168,7 @@ public final class AssistantState {
     }
 
     public static synchronized void noteRecording(boolean value) {
+        if (recording != value) Diagnostics.record(value ? Event.MIC_STARTED : Event.MIC_STOPPED);
         recording = value;
         if (value) {
             if (error.startsWith("Микрофон") || error.startsWith("Служба на переднем плане")
@@ -185,6 +192,7 @@ public final class AssistantState {
     }
 
     public static synchronized void noteWorker(boolean alive) {
+        if (!alive && workerAlive) Diagnostics.record(Event.WORKER_STOPPED);
         workerAlive = alive;
         if (alive) {
             workerExpected = true;
@@ -202,6 +210,7 @@ public final class AssistantState {
     }
 
     public static synchronized void noteEngine(boolean ready, String status) {
+        Diagnostics.record(ready ? Event.ENGINE_READY : Event.ENGINE_ERROR);
         engineReady = ready;
         if (!ready) {
             error = status == null || status.isEmpty() ? "Распознавание не готово" : status;
@@ -229,6 +238,7 @@ public final class AssistantState {
     }
 
     public static synchronized void noteStopped() {
+        Diagnostics.record(Event.SERVICE_STOPPED);
         created = false;
         foreground = false;
         recording = false;

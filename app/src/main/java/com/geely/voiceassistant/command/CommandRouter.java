@@ -1,5 +1,7 @@
 package com.geely.voiceassistant.command;
 
+import com.geely.voiceassistant.Diagnostics;
+import com.geely.voiceassistant.Diagnostics.Event;
 import android.content.Context;
 import android.media.session.MediaController;
 import android.util.Log;
@@ -95,6 +97,7 @@ public final class CommandRouter {
                 return result;
             }
         }
+        Diagnostics.record(Event.NO_MATCH);
         Log.i(TAG, "no module for phrase");
         return CommandResult.fail("Команда не распознана");
     }
@@ -161,7 +164,23 @@ public final class CommandRouter {
         if (cancelled()) {
             return CommandResult.fail("Отменено");
         }
-        return dispatchIfEnabled(module, phrase, settings.moduleEnabled(module.id()));
+        boolean enabled = settings.moduleEnabled(module.id());
+        CommandResult result = dispatchIfEnabled(module, phrase, enabled);
+        if (result.handled) {
+            Diagnostics.record(switch (module.id()) {
+                case "car" -> Event.CAR;
+                case "calls" -> Event.CALLS;
+                case "browser" -> Event.BROWSER;
+                case "navigation" -> Event.NAVIGATION;
+                case "yandex" -> Event.YANDEX;
+                case "player" -> Event.PLAYER;
+                case "scripts" -> Event.SCRIPTS;
+                case "shortcuts" -> Event.SHORTCUTS;
+                default -> Event.OTHER_MODULE;
+            });
+            Diagnostics.record(!enabled ? Event.MODULE_DISABLED : result.ok ? Event.COMMAND_OK : Event.COMMAND_FAILED);
+        }
+        return result;
     }
 
     static CommandResult dispatchIfEnabled(CommandModule module, String phrase, boolean enabled) {

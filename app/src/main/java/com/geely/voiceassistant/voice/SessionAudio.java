@@ -1,5 +1,7 @@
 package com.geely.voiceassistant.voice;
 
+import com.geely.voiceassistant.Diagnostics;
+import com.geely.voiceassistant.Diagnostics.Event;
 import android.content.ComponentName;
 import android.content.Context;
 import android.media.AudioAttributes;
@@ -51,6 +53,7 @@ public final class SessionAudio {
             }
         }
         held = true;
+        Diagnostics.record(Event.AUDIO_HELD);
         Log.i(TAG, "other audio held mode=" + mode);
     }
 
@@ -72,6 +75,7 @@ public final class SessionAudio {
         }
         abandonFocus();
         held = false;
+        Diagnostics.record(Event.AUDIO_RELEASED);
         Log.i(TAG, "other audio restored");
     }
 
@@ -90,8 +94,11 @@ public final class SessionAudio {
                     .build();
             if (audio.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
                 focusRequest = request;
+            } else {
+                Diagnostics.record(Event.FOCUS_DENIED);
             }
         } catch (RuntimeException error) {
+            Diagnostics.record(Event.AUDIO_ERROR);
             Log.w(TAG, "audio focus request failed", error);
         }
     }
@@ -151,6 +158,7 @@ public final class SessionAudio {
             try {
                 controller.getTransportControls().play();
             } catch (RuntimeException error) {
+                Diagnostics.record(Event.AUDIO_ERROR);
                 Log.w(TAG, "media resume failed", error);
             }
         }

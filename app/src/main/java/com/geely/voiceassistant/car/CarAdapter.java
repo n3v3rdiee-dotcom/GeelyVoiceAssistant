@@ -1,5 +1,7 @@
 package com.geely.voiceassistant.car;
 
+import com.geely.voiceassistant.Diagnostics;
+import com.geely.voiceassistant.Diagnostics.Event;
 import android.content.Context;
 import android.os.SystemClock;
 import android.util.Log;
@@ -103,11 +105,13 @@ public final class CarAdapter {
                 return stepCabinTemp(action.adjust);
             }
             if (!writeOne(action)) {
+                Diagnostics.record(Event.ECARX_WRITE_FAILED);
                 return new Outcome(false, UNAVAILABLE);
             }
             if (action.then != null) {
                 for (CarCatalog.Action step : action.then) {
                     if (!writeOne(step)) {
+                        Diagnostics.record(Event.ECARX_WRITE_FAILED);
                         return new Outcome(false, UNAVAILABLE);
                     }
                 }
@@ -187,6 +191,7 @@ public final class CarAdapter {
                 probeRetry.fail(now);
             }
         } catch (Throwable error) {
+            Diagnostics.record(Event.ECARX_UNAVAILABLE);
             Log.i(TAG, "ECarX API absent");
             available = false;
             probeRetry.fail(now);

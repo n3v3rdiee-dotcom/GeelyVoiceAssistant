@@ -1,5 +1,6 @@
 package com.geely.voiceassistant;
 
+import com.geely.voiceassistant.Diagnostics.Event;
 import android.Manifest;
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -81,11 +82,13 @@ public final class AssistantService extends Service {
     private volatile boolean debugSession;
     private long sessionDeadline;
     private boolean wakePreview;
+    private boolean micFailureLogged;
     private String sessionHeard = "";
     private String lastWakeHeard = "";
     private String lastPublished = "";
     private final PollGate cabinPoll = new PollGate(500);
     private final WakeInput wakeInput = new WakeInput();
+    private Event lastWakeStatus;
     private boolean cachedCall;
     private boolean cachedSilenced;
     private boolean cachedNamedRecorder;
@@ -298,6 +301,7 @@ public final class AssistantService extends Service {
             loadLiveWav(liveWavs);
         }
         if (session && toggle.cancelled()) {
+            Diagnostics.record(Event.CANCELLED);
             endSession();
         }
         beginSession("button");
@@ -354,6 +358,7 @@ public final class AssistantService extends Service {
                 try {
                     nextDiagnostic = step(buffer, nextDiagnostic);
                 } catch (RuntimeException error) {
+                    Diagnostics.record(Event.WORKER_ERROR);
                     Log.w(TAG, "voice step failed", error);
                     endSessionIfActive();
                     AssistantState.noteError("Сбой голосового шага, служба продолжает работу");
@@ -405,7 +410,7 @@ public final class AssistantService extends Service {
         } else {
             if (mic == null) {
                 endSessionIfActive();
-                AssistantState.noteMicFailure("Микрофон не создан");
+                reportMicFailure("Микрофон не создан");
                 publishStatus();
                 sleep(400);
                 return nextDiagnostic;
@@ -433,7 +438,7 @@ public final class AssistantService extends Service {
                     });
                 }
                 String reason = mic.failureReason();
-                AssistantState.noteMicFailure(reason.isEmpty() ? "Микрофон не пишет" : reason);
+                reportMicFailure(reason.isEmpty() ? "Микрофон не пишет" : reason);
                 publishMic();
                 publishStatus();
                 sleep(400);
@@ -448,13 +453,14 @@ public final class AssistantService extends Service {
             if (read < 0) {
                 endSessionIfActive();
                 discardInterruptedWake();
-                AssistantState.noteMicFailure(mic.failureReason());
+                reportMicFailure(mic.failureReason());
                 publishStatus();
                 sleep(400);
                 return nextDiagnostic;
             }
         }
         if (mic.recording() && read > 0) {
+            micFailureLogged = false;
             micStartFailures = 0;
             automaticStartId = 0;
         }
@@ -570,10 +576,12 @@ public final class AssistantService extends Service {
                 beginSession("wake", true);
                 break;
             case CANCEL:
+                Diagnostics.record(Event.WAKE_REJECTED);
                 endSession();
                 break;
             case LISTEN:
             case COMMAND:
+                Diagnostics.record(Event.WAKE_CONFIRMED);
                 if (wakePreview) {
                     wakePreview = false;
                     sessionDeadline = SystemClock.elapsedRealtime() + settings.listenTimeoutMs();
@@ -708,6 +716,22 @@ public final class AssistantService extends Service {
         cachedSilenced = mic != null && mic.silenced(this);
         cachedNamedRecorder = CabinMicPolicy.namedForeignRecorder(this);
         cachedPassenger = settings.passengerPause() && car.passengerOccupied();
+        if (Diagnostics.enabled()) {
+            Event status = cachedCall ? Event.WAKE_PAUSED_CALL
+                    : cachedNamedRecorder ? Event.WAKE_PAUSED_RECORDER
+                    : cachedPassenger ? Event.WAKE_PAUSED_PASSENGER
+                    : cachedSilenced ? Event.MIC_SILENCED : Event.WAKE_AVAILABLE;
+            if (status != lastWakeStatus) Diagnostics.record(status);
+            lastWakeStatus = status;
+        } else {
+            lastWakeStatus = null;
+        }
+    }
+
+    private void reportMicFailure(String reason) {
+        if (!micFailureLogged) Diagnostics.record(Event.MIC_ERROR);
+        micFailureLogged = true;
+        AssistantState.noteMicFailure(reason);
     }
 
     private boolean ensureMic() {
@@ -738,6 +762,9 @@ public final class AssistantService extends Service {
         debugSession = "debug".equals(source);
         sessionHeard = "";
         sessionDeadline = SystemClock.elapsedRealtime() + settings.listenTimeoutMs();
+        if (preview) Diagnostics.record(Event.WAKE_PREVIEW);
+        else if (debugSession) Diagnostics.record(Event.DEBUG_START);
+        else if ("button".equals(source)) Diagnostics.record(Event.BUTTON_START);
         Log.i(TAG, "session start source=" + source);
         try {
             sessionAudio.begin(settings);
@@ -755,6 +782,7 @@ public final class AssistantService extends Service {
                 new Thread(() -> Earcons.playStart(settings.earconsEnabled()), "gva-earcon").start();
             }
         } catch (RuntimeException error) {
+            Diagnostics.record(Event.SESSION_ERROR);
             Log.w(TAG, "session start failed", error);
             endSession();
         }
@@ -778,6 +806,7 @@ public final class AssistantService extends Service {
                         }
                     });
         } catch (RuntimeException error) {
+            Diagnostics.record(Event.COMMAND_ERROR);
             Log.w(TAG, "command handling failed", error);
         }
     }
@@ -786,11 +815,13 @@ public final class AssistantService extends Service {
         String reply;
         boolean keepSession = false;
         if (timeout) {
+            Diagnostics.record(Event.TIMEOUT);
             reply = "Не расслышал";
         } else if (StopListen.matches(text)) {
             if (SpeechLog.includeText(BuildConfig.DEBUG)) {
                 Log.i(TAG, "heard: " + text);
             }
+            Diagnostics.record(Event.CANCELLED);
             Log.i(TAG, "listen stop");
             settings.setLastResult("");
             return false;
@@ -817,7 +848,11 @@ public final class AssistantService extends Service {
         settings.setLastResult(reply);
         boolean spoken = settings.ttsEnabled()
                 && speaker.speakAndWait(reply, () -> !running || toggle.cancelled());
+        if (settings.ttsEnabled() && !toggle.cancelled()) {
+            Diagnostics.record(spoken ? Event.TTS_SPOKEN : Event.TTS_FAILED);
+        }
         if (!spoken && running && !toggle.cancelled()) {
+            Diagnostics.record(Event.NOTIFICATION_REPLY);
             showReplyNotification(reply);
         }
         if (keepSession) {
@@ -846,6 +881,7 @@ public final class AssistantService extends Service {
             if (engine != null) {
                 engine.resetUtterance();
             }
+            Diagnostics.record(Event.SESSION_END);
             Log.i(TAG, "session end");
         } catch (RuntimeException error) {
             Log.w(TAG, "session end failed", error);

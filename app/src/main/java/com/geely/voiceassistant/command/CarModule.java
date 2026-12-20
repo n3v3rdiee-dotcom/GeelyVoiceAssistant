@@ -1,5 +1,7 @@
 package com.geely.voiceassistant.command;
 
+import com.geely.voiceassistant.Diagnostics;
+import com.geely.voiceassistant.Diagnostics.Event;
 import android.content.Context;
 import com.geely.voiceassistant.car.CarAdapter;
 import com.geely.voiceassistant.car.CarCatalog;
@@ -55,6 +57,7 @@ public final class CarModule implements CommandModule {
     }
 
     private CommandResult blockedResult(CarCatalog.Action action) {
+        Diagnostics.record(Event.CAR_BLOCKED);
         if (CarCatalog.unavailableOnModel(action, settings.effectiveCarModel())) {
             return CommandResult.fail("Эта функция недоступна на выбранной модели");
         }

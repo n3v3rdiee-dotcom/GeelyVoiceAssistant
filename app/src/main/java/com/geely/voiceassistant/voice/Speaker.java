@@ -1,5 +1,7 @@
 package com.geely.voiceassistant.voice;
 
+import com.geely.voiceassistant.Diagnostics;
+import com.geely.voiceassistant.Diagnostics.Event;
 import android.content.Context;
 import android.media.AudioAttributes;
 import android.media.AudioManager;
@@ -115,6 +117,7 @@ public final class Speaker {
             if (status != TextToSpeech.SUCCESS || current == null) {
                 ready = false;
                 connecting = false;
+                Diagnostics.record(Event.TTS_FAILED);
                 Log.w(TAG, "tts init failed status=" + status);
                 return;
             }
@@ -125,6 +128,7 @@ public final class Speaker {
             applyAudioChannel(current);
             ready = true;
             connecting = false;
+            Diagnostics.record(Event.TTS_READY);
             Log.i(TAG, "tts ready language=" + language);
         });
     }
