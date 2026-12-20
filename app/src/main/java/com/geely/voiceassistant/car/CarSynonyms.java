@@ -6,6 +6,10 @@ final class CarSynonyms {
     }
 
     static String apply(String text) {
+        if (text.equals("щетки вверх") || text.equals("дворники вверх")
+                || text.equals("дворники в сервисный") || text.equals("дворники в сервисный режим")) {
+            return "сервис дворников";
+        }
         if (text.isEmpty()) {
             return text;
         }

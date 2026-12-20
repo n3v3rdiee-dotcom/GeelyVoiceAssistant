@@ -210,7 +210,7 @@ public final class SettingsActivity extends Activity {
                 () -> openSection("permissions")));
         system.addView(menuRow("Сервис", settings.autostart() ? "Запуск после загрузки включён" : "Запуск после загрузки выключен",
                 () -> openSection("service")));
-        system.addView(menuRow("Приложения по умолчанию", "Браузер, плеер, навигация и звонки",
+        system.addView(menuRow("Приложения по умолчанию", "Браузер, плеер, навигация, звонки, CarPlay и Android Auto",
                 () -> startActivity(new Intent(this, AppDefaultsActivity.class))));
         system.addView(menuRow("Оформление", "Текст, цвет и облако прослушивания", () -> openSection("appearance")));
 
@@ -702,6 +702,9 @@ public final class SettingsActivity extends Activity {
         LinearLayout card = card(page, "Во время слушания",
                 "Пока помощник слушает команду и отвечает, чужая музыка приглушается или ставится на паузу и возвращается после сессии.");
         card.addView(toggle("Сигнал начала", settings.earconsEnabled(), settings::setEarconsEnabled));
+        card.addView(seek("Громкость сигнала, %", settings.cueVolume(), 1, 100, settings::setCueVolume));
+        card.addView(button("Прослушать сигнал", v -> new Thread(() ->
+                com.geely.voiceassistant.voice.Earcons.playStart(true, settings.cueVolume()), "gva-preview").start()), top(6));
         card.addView(label("Другой звук во время слушания"), top(12));
         String mode = settings.otherAudioMode();
         int selected = SettingsStore.OTHER_AUDIO_PAUSE.equals(mode) ? 1
@@ -712,7 +715,7 @@ public final class SettingsActivity extends Activity {
                         : index == 2 ? SettingsStore.OTHER_AUDIO_OFF : SettingsStore.OTHER_AUDIO_DUCK)), top(8));
         card.addView(hint(NotificationAccess.enabled(this)
                 ? "Доступ к уведомлениям включён. Пауза музыки и команды плеера видят медиасессии."
-                : "Доступ к уведомлениям выключен. Без него пауза чужой музыки и команды плеера не видят медиасессии."));
+                : "Для управления сторонними плеерами включите доступ к уведомлениям. Для штатного радио OneOS этот доступ не требуется."));
         card.addView(button("Открыть доступ к уведомлениям",
                 v -> openSystem(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))), top(10));
     }

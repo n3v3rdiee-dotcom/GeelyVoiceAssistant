@@ -151,9 +151,10 @@ public final class AssistantService extends Service {
         }
         library = new UserLibrary(this);
         car = new CarAdapter(this);
-        sessionAudio = new SessionAudio(this);
+        car.connectRadio();
+        sessionAudio = new SessionAudio(this, car);
         router = new CommandRouter(this, settings, library, car,
-                () -> !running || toggle.cancelled(), sessionAudio::playbackChanged);
+                () -> !running || toggle.cancelled(), sessionAudio);
         speaker = new Speaker();
         speaker.start(this);
         mic = new MicCapture();
@@ -234,6 +235,7 @@ public final class AssistantService extends Service {
             AssistantState.noteStopped();
             VoiceWidgetProvider.refresh(this);
         }
+        if (car != null) car.disconnectRadio();
         if (speaker != null) {
             speaker.stop();
         }
@@ -814,7 +816,7 @@ public final class AssistantService extends Service {
                 Log.i(TAG, "wake feedback ready preview=" + preview);
             }
             if (!debugSession) {
-                new Thread(() -> Earcons.playStart(settings.earconsEnabled()), "gva-earcon").start();
+                new Thread(() -> Earcons.playStart(settings.earconsEnabled(), settings.cueVolume()), "gva-earcon").start();
             }
         } catch (RuntimeException error) {
             Diagnostics.record(Event.SESSION_ERROR);

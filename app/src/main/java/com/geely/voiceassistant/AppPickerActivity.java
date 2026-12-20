@@ -18,6 +18,10 @@ public final class AppPickerActivity extends Activity {
         SettingsStore settings = new SettingsStore(this);
         LinearLayout page = Graphite.page(this, "Выбор приложения");
         page.addView(Graphite.button(this, "Назад", v -> finish()));
+        page.addView(Graphite.button(this, "Автоматический выбор", v -> {
+            settings.setDefaultApp(category, "");
+            finish();
+        }));
         Intent launcher = new Intent(Intent.ACTION_MAIN);
         launcher.addCategory(Intent.CATEGORY_LAUNCHER);
         PackageManager packages = getPackageManager();

@@ -87,7 +87,7 @@ public final class CarCatalog {
         families.add(new Family("windows", "Окна, люк, шторка и багажник", new String[] {
                 "открой окно", "закрой окно", "открой люк", "открой багажник"}));
         families.add(new Family("wipers", "Сервисный режим щёток", new String[] {
-                "сервис дворников", "выключи сервис дворников"}));
+                "сервис дворников", "щетки вверх", "дворники вверх", "выключи сервис дворников"}));
         families.add(new Family("drive", "Режимы вождения", new String[] {
                 "режим спорт", "режим комфорт", "режим эконом"}));
         families.add(new Family("prepare", "Подготовка машины", new String[] {

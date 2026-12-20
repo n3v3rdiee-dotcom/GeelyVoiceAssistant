@@ -1,6 +1,8 @@
 package com.geely.voiceassistant.voice;
 
 import com.geely.voiceassistant.Diagnostics;
+import com.geely.voiceassistant.car.CarAdapter;
+import com.geely.voiceassistant.car.CarAdapter.RadioResult;
 import com.geely.voiceassistant.Diagnostics.Event;
 import android.content.ComponentName;
 import android.content.Context;
@@ -20,7 +22,7 @@ import java.util.List;
 
 /**
  * Holds other audio quiet for one listen session, then puts it back.
- * Ducking uses transient-may-duck focus. Pause uses media sessions when the listener is enabled.
+ * Prefer the current OneOS tuner, then Android sessions and explicit media keys.
  */
 public final class SessionAudio {
     private static final String TAG = "GvaSessionAudio";
@@ -32,7 +34,12 @@ public final class SessionAudio {
     private boolean mediaKeyPaused;
     private final List<MediaController> paused = new ArrayList<MediaController>();
 
-    public SessionAudio(Context context) {
+    private final CarAdapter car;
+    private boolean radioPaused;
+    private final VolumeHold volume = new VolumeHold();
+
+    public SessionAudio(Context context, CarAdapter car) {
+        this.car = car;
         this.context = context.getApplicationContext();
         this.audio = (AudioManager) this.context.getSystemService(Context.AUDIO_SERVICE);
     }
@@ -43,37 +50,94 @@ public final class SessionAudio {
         if (SettingsStore.OTHER_AUDIO_OFF.equals(mode) || audio == null) {
             return;
         }
-        requestFocus(SettingsStore.OTHER_AUDIO_PAUSE.equals(mode));
-        if (SettingsStore.OTHER_AUDIO_PAUSE.equals(mode)) {
-            pausePlaying();
-            if (paused.isEmpty() && audio.isMusicActive()) {
-                dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_PAUSE);
-                mediaKeyPaused = true;
-                Log.i(TAG, "media pause key sent");
-            }
-        }
         held = true;
+        try {
+            if (SettingsStore.OTHER_AUDIO_PAUSE.equals(mode)) {
+                RadioResult result = car.radioPlayback(false);
+                radioPaused = result == RadioResult.CHANGED;
+                if (result == RadioResult.UNAVAILABLE || result == RadioResult.REJECTED) {
+                    pausePlaying();
+                    if (paused.isEmpty() && audio.isMusicActive()) {
+                        mediaKeyPaused = dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_PAUSE);
+                    }
+                    if (paused.isEmpty()) requestFocus(true);
+                }
+            } else {
+                requestFocus(false);
+                // Some head units grant focus but do not attenuate their native player.
+                if (!audio.isVolumeFixed() && !audio.isStreamMute(AudioManager.STREAM_MUSIC)) {
+                    int stream = AudioManager.STREAM_MUSIC;
+                    int target = volume.lower(audio.getStreamVolume(stream), audio.getStreamMinVolume(stream));
+                    if (target >= 0) audio.setStreamVolume(stream, target, 0);
+                }
+            }
+        } catch (RuntimeException failure) {
+            Diagnostics.record(Event.AUDIO_ERROR);
+            Log.w(TAG, "temporary audio change failed", failure);
+        }
         Diagnostics.record(Event.AUDIO_HELD);
-        Log.i(TAG, "other audio held mode=" + mode);
+        Log.i(TAG, "other audio held mode=" + mode + " radioPaused=" + radioPaused);
     }
 
-    /** Explicit playback commands override our temporary pause for that player. */
-    public synchronized void playbackChanged(MediaController player) {
-        paused.removeIf(controller -> controller.getSessionToken().equals(player.getSessionToken()));
-        mediaKeyPaused = false;
+    public synchronized void restoreVolume() {
+        if (audio == null || !held) return;
+        try {
+            int stream = AudioManager.STREAM_MUSIC;
+            int original = volume.release(audio.isStreamMute(stream) ? -1 : audio.getStreamVolume(stream));
+            if (original >= 0) audio.setStreamVolume(stream, original, 0);
+        } catch (RuntimeException failure) {
+            volume.release(-1);
+            Diagnostics.record(Event.AUDIO_ERROR);
+            Log.w(TAG, "volume restore failed", failure);
+        }
+    }
+
+    /** A spoken playback command takes precedence over resuming a temporary pause. */
+    public synchronized boolean setPlayback(boolean play) {
+        boolean pausedByKey = mediaKeyPaused;
+        boolean alreadyPaused = radioPaused || pausedByKey || !paused.isEmpty();
+        MediaController previous = paused.isEmpty() ? null : paused.get(0);
+        radioPaused = mediaKeyPaused = false;
+        paused.clear();
+        abandonFocus();
+        RadioResult result = car.radioPlayback(play);
+        if (result == RadioResult.CHANGED || result == RadioResult.UNCHANGED) return true;
+        if (result == RadioResult.REJECTED) return false;
+        if (!play && alreadyPaused) return true;
+        if (play && pausedByKey) return dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY);
+        try {
+            MediaController target = previous;
+            List<MediaController> list = controllers();
+            for (MediaController candidate : list) {
+                PlaybackState state = candidate.getPlaybackState();
+                if (state != null && state.getState() == PlaybackState.STATE_PLAYING) {
+                    target = candidate;
+                    break;
+                }
+            }
+            if (target == null && play && !list.isEmpty()) target = list.get(0);
+            if (target != null) {
+                if (play) target.getTransportControls().play();
+                else target.getTransportControls().pause();
+                return true;
+            }
+        } catch (RuntimeException unavailable) {
+            Log.i(TAG, "using Android media key");
+        }
+        return dispatchMediaKey(play ? KeyEvent.KEYCODE_MEDIA_PLAY : KeyEvent.KEYCODE_MEDIA_PAUSE);
     }
 
     public synchronized void end() {
-        if (!held && focusRequest == null && paused.isEmpty()) {
-            return;
-        }
+        if (!held) return;
+        restoreVolume();
+        abandonFocus();
+        if (radioPaused) car.radioPlayback(true);
+        radioPaused = false;
         resumePaused();
         if (mediaKeyPaused) {
             dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY);
             mediaKeyPaused = false;
-            Log.i(TAG, "media play key sent");
         }
-        abandonFocus();
         held = false;
         Diagnostics.record(Event.AUDIO_RELEASED);
         Log.i(TAG, "other audio restored");
@@ -114,17 +178,16 @@ public final class SessionAudio {
         focusRequest = null;
     }
 
+    private List<MediaController> controllers() {
+        MediaSessionManager manager = context.getSystemService(MediaSessionManager.class);
+        if (manager == null) return java.util.Collections.emptyList();
+        return manager.getActiveSessions(new ComponentName(context, MediaListenerService.class));
+    }
+
     private void pausePlaying() {
         paused.clear();
         try {
-            MediaSessionManager manager =
-                    (MediaSessionManager) context.getSystemService(Context.MEDIA_SESSION_SERVICE);
-            if (manager == null) {
-                return;
-            }
-            ComponentName listener = new ComponentName(context, MediaListenerService.class);
-            List<MediaController> sessions = manager.getActiveSessions(listener);
-            for (MediaController controller : sessions) {
+            for (MediaController controller : controllers()) {
                 PlaybackState state = controller.getPlaybackState();
                 if (state != null && state.getState() == PlaybackState.STATE_PLAYING) {
                     controller.getTransportControls().pause();
@@ -140,16 +203,18 @@ public final class SessionAudio {
         }
     }
 
-    private void dispatchMediaKey(int keyCode) {
+    private boolean dispatchMediaKey(int keyCode) {
         if (audio == null) {
-            return;
+            return false;
         }
         long now = SystemClock.uptimeMillis();
         try {
             audio.dispatchMediaKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0));
             audio.dispatchMediaKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0));
+            return true;
         } catch (RuntimeException error) {
             Log.w(TAG, "media key failed", error);
+            return false;
         }
     }
 

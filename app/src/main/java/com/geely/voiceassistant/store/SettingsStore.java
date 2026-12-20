@@ -156,6 +156,14 @@ public final class SettingsStore {
         prefs.edit().putString("other_audio_mode", mode).apply();
     }
 
+    public int cueVolume() {
+        return clamp(prefs.getInt("cue_volume", 25), 1, 100);
+    }
+
+    public void setCueVolume(int value) {
+        prefs.edit().putInt("cue_volume", clamp(value, 1, 100)).apply();
+    }
+
     public boolean earconsEnabled() {
         return prefs.getBoolean("earcons_enabled", true);
     }

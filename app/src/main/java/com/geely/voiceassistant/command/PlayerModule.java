@@ -11,16 +11,16 @@ import com.geely.voiceassistant.store.SettingsStore;
 import com.geely.voiceassistant.voice.PhraseSplit;
 import java.util.Arrays;
 import java.util.List;
-import java.util.function.Consumer;
+import com.geely.voiceassistant.voice.SessionAudio;
 
 public final class PlayerModule implements CommandModule {
     private final Context context;
     private final SettingsStore settings;
 
-    private final Consumer<MediaController> playbackChanged;
+    private final SessionAudio sound;
 
-    public PlayerModule(Context context, SettingsStore settings, Consumer<MediaController> playbackChanged) {
-        this.playbackChanged = playbackChanged;
+    public PlayerModule(Context context, SettingsStore settings, SessionAudio sound) {
+        this.sound = sound;
         this.context = context.getApplicationContext();
         this.settings = settings;
     }
@@ -42,23 +42,10 @@ public final class PlayerModule implements CommandModule {
             }
             return CommandResult.fail("Плеер не найден");
         }
-        if (text.equals("пауза") || text.equals("останови музыку")) {
-            MediaController controller = active();
-            if (controller == null) {
-                return CommandResult.fail("Сейчас нечего ставить на паузу");
-            }
-            controller.getTransportControls().pause();
-            playbackChanged.accept(controller);
-            return CommandResult.ok("Пауза", "Пауза");
-        }
-        if (text.equals("продолжи") || text.equals("играй")) {
-            MediaController controller = active();
-            if (controller == null) {
-                return CommandResult.fail("Плеер не найден");
-            }
-            controller.getTransportControls().play();
-            playbackChanged.accept(controller);
-            return CommandResult.ok("Продолжаю", "Играет");
+        boolean pause = text.equals("пауза") || text.equals("останови музыку") || text.equals("поставь на паузу");
+        if (pause || text.equals("продолжи") || text.equals("играй")) {
+            if (!sound.setPlayback(!pause)) return CommandResult.fail("Не удалось управлять плеером");
+            return pause ? CommandResult.ok("Пауза", "Пауза") : CommandResult.ok("Продолжаю", "Играет");
         }
         if (text.equals("следующий трек") || text.equals("дальше")) {
             MediaController controller = active();
@@ -82,6 +69,7 @@ public final class PlayerModule implements CommandModule {
             if (audio == null) {
                 return CommandResult.fail("Громкость недоступна");
             }
+            sound.restoreVolume();
             audio.adjustStreamVolume(
                     AudioManager.STREAM_MUSIC,
                     text.equals("тише") || text.equals("уменьши громкость")
@@ -97,7 +85,7 @@ public final class PlayerModule implements CommandModule {
     @Override
     public List<String> vocabulary() {
         return Arrays.asList(
-                "открой плеер", "открой музыку", "пауза", "останови музыку", "продолжи", "играй",
+                "открой плеер", "открой музыку", "пауза", "останови музыку", "поставь на паузу", "продолжи", "играй",
                 "следующий трек", "дальше", "предыдущий трек", "громче", "тише",
                 "увеличь громкость", "уменьши громкость");
     }

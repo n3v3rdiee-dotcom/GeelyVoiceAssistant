@@ -26,6 +26,13 @@ public final class CarAdapter {
         }
     }
 
+    public enum RadioResult { UNAVAILABLE, UNCHANGED, CHANGED, REJECTED }
+    private final OneOsRadio radio = new OneOsRadio();
+
+    public void connectRadio() { radio.start(context); }
+    public void disconnectRadio() { radio.stop(context); }
+    public RadioResult radioPlayback(boolean play) { return radio.control(play); }
+
     private final Context context;
     private final SettingsStore settings;
     private Object functions;

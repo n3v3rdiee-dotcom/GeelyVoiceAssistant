@@ -3,7 +3,7 @@ package com.geely.voiceassistant.command;
 import com.geely.voiceassistant.Diagnostics;
 import com.geely.voiceassistant.Diagnostics.Event;
 import android.content.Context;
-import android.media.session.MediaController;
+import com.geely.voiceassistant.voice.SessionAudio;
 import android.util.Log;
 import com.geely.voiceassistant.BuildConfig;
 import com.geely.voiceassistant.SpeechLog;
@@ -16,7 +16,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.BooleanSupplier;
-import java.util.function.Consumer;
 
 /** Scripts and shortcuts answer first. Screens never call this during layout. */
 public final class CommandRouter {
@@ -29,19 +28,20 @@ public final class CommandRouter {
     private final ShortcutsModule shortcuts;
 
     public CommandRouter(Context context, SettingsStore settings, UserLibrary library, CarAdapter car) {
-        this(context, settings, library, car, () -> false, player -> { });
+        this(context, settings, library, car, () -> false, new SessionAudio(context, car));
     }
 
     public CommandRouter(Context context, SettingsStore settings, UserLibrary library, CarAdapter car,
-            BooleanSupplier cancelled, Consumer<MediaController> playbackChanged) {
+            BooleanSupplier cancelled, SessionAudio sound) {
         this.cancelled = cancelled;
         this.settings = settings;
         scripts = new ScriptsModule(context, library);
         shortcuts = new ShortcutsModule(context, library);
+        modules.put("screen", new ScreenModule(context, settings));
         modules.put("car", new CarModule(context, settings, car));
         modules.put("calls", new CallsModule(context, settings, library));
         modules.put("browser", new BrowserModule(context, settings, library));
-        modules.put("player", new PlayerModule(context, settings, playbackChanged));
+        modules.put("player", new PlayerModule(context, settings, sound));
         modules.put("navigation", new NavigationModule(context, settings));
         modules.put("yandex", new YandexModule(context, library));
         modules.put("scripts", scripts);

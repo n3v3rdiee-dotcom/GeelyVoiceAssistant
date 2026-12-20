@@ -8,14 +8,20 @@ public final class Earcons {
     private Earcons() {
     }
 
-    /** Short, quiet start cue for activation. */
-    public static void playStart(boolean enabled) {
+    // 25% preserves the original peak of 2800 * 0.35. Only this track changes.
+    static int peak(int percent) {
+        int level = Math.max(1, Math.min(100, percent));
+        return Math.round(15680f * level * level / 10000f);
+    }
+
+    public static void playStart(boolean enabled, int percent) {
         if (!enabled) {
             return;
         }
         int sampleRate = 16000;
         int durationMs = 70;
         int count = sampleRate * durationMs / 1000;
+        int amplitude = peak(percent);
         short[] samples = new short[count];
         for (int i = 0; i < count; i++) {
             double fade = 1.0;
@@ -26,7 +32,7 @@ public final class Earcons {
                 fade = (count - i) / (double) edge;
             }
             double wave = Math.sin(2.0 * Math.PI * 620.0 * i / sampleRate);
-            samples[i] = (short) (wave * fade * 2800);
+            samples[i] = (short) (wave * fade * amplitude);
         }
         AudioTrack track = null;
         try {
@@ -45,7 +51,6 @@ public final class Earcons {
                     .setTransferMode(AudioTrack.MODE_STATIC)
                     .build();
             track.write(samples, 0, samples.length);
-            track.setVolume(0.35f);
             track.play();
             Thread.sleep(durationMs + 20);
         } catch (Exception ignored) {

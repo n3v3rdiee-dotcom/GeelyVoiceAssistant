@@ -25,7 +25,7 @@ public final class YandexModule implements CommandModule {
     @Override
     public CommandResult handle(String phrase) {
         String text = PhraseSplit.normalize(phrase);
-        boolean home = text.equals("домой") || text.equals("поехали домой") || text.equals("маршрут домой");
+        boolean home = text.equals("поехали домой") || text.equals("маршрут домой");
         boolean work = text.equals("на работу") || text.equals("поехали на работу") || text.equals("маршрут на работу");
         if (!home && !work) {
             return CommandResult.miss();
@@ -47,6 +47,6 @@ public final class YandexModule implements CommandModule {
 
     @Override
     public List<String> vocabulary() {
-        return Arrays.asList("домой", "поехали домой", "маршрут домой", "на работу", "поехали на работу", "маршрут на работу");
+        return Arrays.asList("поехали домой", "маршрут домой", "на работу", "поехали на работу", "маршрут на работу");
     }
 }

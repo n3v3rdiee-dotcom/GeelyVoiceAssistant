@@ -58,6 +58,17 @@ public class CarCatalogTest {
         Assert.assertEquals(1, action.intTarget);
     }
 
+    @Test public void wipersUpUsesExistingServiceModeOnly() {
+        for (String phrase : new String[]{"щётки вверх", "щетки вверх", "дворники вверх", "дворники в сервисный"}) {
+            CarCatalog.Action action = CarCatalog.match(phrase, null);
+            Assert.assertNotNull(phrase, action);
+            Assert.assertEquals(CarIds.WIPER_SERVICE, action.property);
+            Assert.assertEquals(1, action.intTarget);
+            Assert.assertEquals(CarIds.ZONE_DRIVER, action.area);
+        }
+        Assert.assertNull(CarCatalog.match("не поднимай щетки вверх", null));
+    }
+
     @Test public void rearWiperUsesThePassengerZone() {
         CarCatalog.Action action = CarCatalog.match("сервис задней щетки", null);
         Assert.assertNotNull(action);

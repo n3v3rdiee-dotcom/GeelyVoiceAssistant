@@ -18,6 +18,9 @@
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
     <queries>
+        <package android:name="com.geely.service.oneosapi" />
+        <package android:name="com.autolink.carplay" />
+        <package android:name="com.autolink.carplay.app" />
         <package android:name="com.geely.atlaslauncher" />
         <provider android:authorities="com.geely.atlaslauncher.theme" />
         <intent>

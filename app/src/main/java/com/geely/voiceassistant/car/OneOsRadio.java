@@ -1,0 +1,86 @@
+package com.geely.voiceassistant.car;
+
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.content.ServiceConnection;
+import android.os.IBinder;
+import android.os.Parcel;
+import android.os.RemoteException;
+import android.util.Log;
+
+/** Minimal OneOS media client. Never switches the active audio source. */
+final class OneOsRadio implements ServiceConnection {
+    private static final String SERVICE = "com.geely.service.oneosapi";
+    private static final String API = "com.geely.lib.oneosapi.";
+    private static final String CENTER = API + "mediacenter.IMediaCenter";
+    private static final String RADIO = API + "mediacenter.IRadioManager";
+    private static final int GET_SERVICE = 2, MEDIA_SERVICE = 3;
+    private static final int GET_SOURCE = 1, FM = 3, GET_RADIO = 6;
+    private static final int PLAY = 18, PAUSE = 19, STATUS = 21, PLAYING = 0x1001;
+    private volatile IBinder manager;
+    private boolean bound;
+
+    void start(Context context) {
+        if (bound) return;
+        try {
+            Intent intent = new Intent().setClassName(SERVICE, SERVICE + ".OneOSApiService");
+            bound = context.bindService(intent, this, Context.BIND_AUTO_CREATE);
+        } catch (RuntimeException unavailable) {
+            Log.w("GvaRadio", "OneOS media service unavailable");
+        }
+    }
+
+    void stop(Context context) {
+        manager = null;
+        if (bound) {
+            bound = false;
+            context.unbindService(this);
+        }
+    }
+
+    @Override public void onServiceConnected(ComponentName name, IBinder service) {
+        manager = service;
+    }
+
+    @Override public void onServiceDisconnected(ComponentName name) {
+        manager = null;
+    }
+
+    private interface Decode<T> { T read(Parcel reply); }
+
+    private static <T> T call(IBinder target, String api, int code, Decode<T> decode) throws RemoteException {
+        if (target == null || !api.equals(target.getInterfaceDescriptor())) throw new RemoteException();
+        Parcel input = Parcel.obtain();
+        Parcel output = Parcel.obtain();
+        try {
+            input.writeInterfaceToken(api);
+            if (api.equals(API + "IServiceManager")) input.writeInt(MEDIA_SERVICE);
+            if (!target.transact(code, input, output, 0)) throw new RemoteException();
+            output.readException();
+            if (output.dataAvail() < 4) throw new RemoteException();
+            return decode.read(output);
+        } finally {
+            output.recycle();
+            input.recycle();
+        }
+    }
+
+    CarAdapter.RadioResult control(boolean play) {
+        IBinder service = manager;
+        if (service == null) return CarAdapter.RadioResult.UNAVAILABLE;
+        try {
+            IBinder center = call(service, API + "IServiceManager", GET_SERVICE, Parcel::readStrongBinder);
+            if (call(center, CENTER, GET_SOURCE, Parcel::readInt) != FM) return CarAdapter.RadioResult.UNAVAILABLE;
+            IBinder tuner = call(center, CENTER, GET_RADIO, Parcel::readStrongBinder);
+            int state = call(tuner, RADIO, STATUS, Parcel::readInt);
+            boolean playing = state == PLAYING;
+            if (playing == play) return CarAdapter.RadioResult.UNCHANGED;
+            return call(tuner, RADIO, play ? PLAY : PAUSE, Parcel::readInt) == 1
+                    ? CarAdapter.RadioResult.CHANGED : CarAdapter.RadioResult.REJECTED;
+        } catch (RemoteException | RuntimeException failure) {
+            Log.w("GvaRadio", "OneOS radio command unavailable");
+            return CarAdapter.RadioResult.UNAVAILABLE;
+        }
+    }
+}

@@ -38,7 +38,7 @@ final class CommandGuide {
                 }
             }
         }
-        for (String id : new String[]{"player", "navigation", "yandex", "calls", "browser", "scripts", "shortcuts"}) {
+        for (String id : new String[]{"screen", "player", "navigation", "yandex", "calls", "browser", "scripts", "shortcuts"}) {
             if (!settings.moduleEnabled(id)) continue;
             CommandModule module = router.module(id);
             String home = "yandex".equals(id) ? library.homeAddress() : null;
