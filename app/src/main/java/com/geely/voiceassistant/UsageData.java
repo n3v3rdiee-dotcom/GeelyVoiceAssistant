@@ -19,8 +19,12 @@ final class UsageData {
     }
 
     static JSONArray prepend(JSONArray previous, Object item) {
+        return prepend(previous, item, LIMIT);
+    }
+
+    static JSONArray prepend(JSONArray previous, Object item, int limit) {
         JSONArray next = new JSONArray().put(item);
-        for (int i = 0; i < previous.length() && next.length() < LIMIT; i++) next.put(previous.opt(i));
+        for (int i = 0; i < previous.length() && next.length() < limit; i++) next.put(previous.opt(i));
         return next;
     }
 
@@ -74,6 +78,13 @@ final class UsageData {
         }
     }
 
+    static void activation(JSONObject stats, long ms) throws JSONException {
+        stats.put("wake", stats.optLong("wake") + 1);
+        stats.put("wakeMeasured", stats.optLong("wakeMeasured") + 1);
+        stats.put("wakeTotalMs", stats.optLong("wakeTotalMs") + ms);
+        stats.put("wakeLastMs", ms);
+    }
+
     static String summary(JSONObject s) {
         long start = s.optLong("starts");
         long count = s.optLong("OK") + s.optLong("FAILED") + s.optLong("UNKNOWN");
@@ -83,6 +94,9 @@ final class UsageData {
                 + s.optLong("returns") + "\nПоследнее восстановление — " + last + "\nСеансов — " + start + "  ·  голосом — " + s.optLong("wake")
                 + "\nВыполнено — " + s.optLong("OK") + "  ·  ошибок — " + s.optLong("FAILED")
                 + "\nНе распознано — " + s.optLong("UNKNOWN") + "  ·  без речи — " + s.optLong("TIMEOUT");
+        long measured = s.optLong("wakeMeasured");
+        if (measured > 0) text += "\nГолосовая активация — последняя " + s.optLong("wakeLastMs")
+                + " мс · средняя " + s.optLong("wakeTotalMs") / measured + " мс";
         if (start > 0) text += "\nПодготовка сеанса в среднем — " + s.optLong("startMs") / start + " мс";
         if (count > 0) text += "\nДо получения текста — " + s.optLong("listen") / count
                 + " мс  ·  последняя — " + s.optLong("lastListen") + " мс"

@@ -14,6 +14,12 @@ import android.util.Log;
 public final class MicCapture {
     private static final String TAG = "GvaMic";
     private AudioRecord record;
+    private final CaptureRead.Source source = (buffer, offset, length) ->
+            record.read(buffer, offset, length, AudioRecord.READ_NON_BLOCKING);
+    private static final CaptureRead.Clock CLOCK = new CaptureRead.Clock() {
+        public long now() { return SystemClock.elapsedRealtime(); }
+        public void pause(long millis) throws InterruptedException { Thread.sleep(millis); }
+    };
     private NoiseSuppressor suppressor;
     private AcousticEchoCanceler canceler;
     private boolean reopenedThisSilence;
@@ -90,7 +96,10 @@ public final class MicCapture {
         }
         int read;
         try {
-            read = record.read(buffer, 0, buffer.length);
+            read = CaptureRead.frame(buffer, source, CLOCK);
+        } catch (InterruptedException stopped) {
+            Thread.currentThread().interrupt();
+            return 0;
         } catch (RuntimeException error) {
             Log.w(TAG, "microphone read failed", error);
             lastRead = AudioRecord.ERROR_INVALID_OPERATION;
@@ -206,11 +215,11 @@ public final class MicCapture {
 
     public void close() {
         if (suppressor != null) {
-            suppressor.release();
+            try { suppressor.release(); } catch (RuntimeException error) { Log.w(TAG, "NS release failed", error); }
             suppressor = null;
         }
         if (canceler != null) {
-            canceler.release();
+            try { canceler.release(); } catch (RuntimeException error) { Log.w(TAG, "AEC release failed", error); }
             canceler = null;
         }
         if (record != null) {
@@ -218,7 +227,7 @@ public final class MicCapture {
                 record.stop();
             } catch (RuntimeException ignored) {
             }
-            record.release();
+            try { record.release(); } catch (RuntimeException error) { Log.w(TAG, "Recorder release failed", error); }
             record = null;
         }
         lastRecordingState = AudioRecord.RECORDSTATE_STOPPED;

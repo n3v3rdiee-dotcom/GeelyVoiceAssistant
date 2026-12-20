@@ -113,6 +113,14 @@ public final class MainActivity extends Activity {
         talk = accentButton("Говорить", v -> startListen());
         session.addView(talk, top(12));
 
+        if (com.geely.voiceassistant.voice.SessionAudio.interrupted(this)) {
+            TextView warning = Graphite.button(this, "Возможно, музыка осталась приглушённой. Проверьте громкость вручную. Нажмите, чтобы скрыть.",
+                    v -> {
+                        com.geely.voiceassistant.voice.SessionAudio.dismissWarning(this);
+                        v.setVisibility(android.view.View.GONE);
+                    });
+            page.addView(warning);
+        }
         LinearLayout shortcuts = new LinearLayout(this);
         page.addView(shortcuts);
         quickLink(shortcuts, "Что я умею", "Примеры команд", "guide");

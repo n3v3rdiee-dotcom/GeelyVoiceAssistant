@@ -52,7 +52,7 @@ public final class PhraseCorrect {
         return out.toString();
     }
 
-    static int distance(String left, String right) {
+    public static int distance(String left, String right) {
         int[] previous = new int[right.length() + 1];
         int[] current = new int[right.length() + 1];
         for (int j = 0; j <= right.length(); j++) {

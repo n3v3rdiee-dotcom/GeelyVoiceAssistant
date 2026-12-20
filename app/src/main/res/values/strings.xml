@@ -25,4 +25,5 @@
     <string name="system_voice">Помощник  ·  %1$s\nСлужба  ·  %2$s\nМикрофон  ·  %3$s\nРаспознавание  ·  %4$s\nГолосовая активация  ·  %5$s</string>
     <string name="system_car">ECarX  ·  %1$s</string>
     <string name="journal_details">%1$s   ·   %2$s%3$s</string>
+    <string name="preview_too_long">Сократите фразу до 512 символов</string>
 </resources>

@@ -249,7 +249,8 @@ public final class Diagnostics {
         for (AppAccess item : AppAccess.values()) {
             access.append(' ').append(item.name()).append('=').append(item.status(app));
         }
-        header += access + "\n" + details(app) + "\n\nEvents (UTC)\n";
+        header += access + "\n" + details(app) + "\n" + SystemHealth.exportAudio(app)
+                + "\n" + SystemHealth.wakeReport + "\n\nEvents (UTC)\n";
         out.write(header.getBytes(StandardCharsets.UTF_8));
         journal.copyTo(out);
     }

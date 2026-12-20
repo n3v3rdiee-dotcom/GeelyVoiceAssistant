@@ -13,6 +13,8 @@ public final class BackupCodec {
     public static final int VERSION = 1;
 
     private static final Set<String> KEYS = new HashSet<String>(Arrays.asList(
+            "sound_profile", "custom_gain", "night_enabled", "night_gain", "night_start", "night_end",
+            "color_results", "response_seconds", "cloud_level", "command_aliases",
             "assistant_enabled",
             "wake_enabled",
             "wake_phrase",
@@ -27,6 +29,8 @@ public final class BackupCodec {
             "audio_channel",
             "island_scale_percent",
             "other_audio_mode",
+            "success_enabled", "success_tone", "success_volume",
+            "failure_enabled", "failure_tone", "failure_volume",
             "earcons_enabled", "cue_volume", "cue_tone", "speech_volume", "duck_percent", "reply_mode",
             "autostart",
             "cloud_position", "cloud_color", "cloud_opacity", "cloud_square", "cloud_animate",
@@ -43,7 +47,7 @@ public final class BackupCodec {
         if (root == null || !FORMAT.equals(root.optString("format"))) {
             return false;
         }
-        if (root.optInt("version", -1) != VERSION) {
+        if (!Integer.valueOf(VERSION).equals(root.opt("version"))) {
             return false;
         }
         if (root.has("settings") && !validSettings(root.optJSONObject("settings"))) {
@@ -121,13 +125,24 @@ public final class BackupCodec {
                 continue;
             }
             Object value = settings.opt(key);
-            if (key.equals("cue_tone")) {
-                if (!range(value, 0, 2)) return false;
+            if (key.equals("command_aliases")) {
+                if (!(value instanceof String json) || !com.geely.voiceassistant.command.CommandAliases.valid(json)) return false;
+            } else if (key.equals("response_seconds")) {
+                if (!range(value, 0, 8)) return false;
+            } else if (key.equals("night_start") || key.equals("night_end")) {
+                if (!range(value, 0, 23)) return false;
+            } else if (key.equals("custom_gain") || key.equals("night_gain")) {
+                if (!range(value, 1, 100)) return false;
+            } else if (key.equals("sound_profile")) {
+                if (!range(value, 0, 3)) return false;
+            } else if (key.equals("cue_tone") || key.equals("success_tone") || key.equals("failure_tone")) {
+                if (!range(value, 0, SettingsStore.CUE_COUNT - 1)) return false;
             } else if (key.equals("reply_mode")) {
                 if (!range(value, 0, 3)) return false;
             } else if (key.equals("duck_percent")) {
                 if (!range(value, 10, 90)) return false;
-            } else if (key.equals("cue_volume") || key.equals("speech_volume")) {
+            } else if (key.equals("cue_volume") || key.equals("speech_volume")
+                    || key.equals("success_volume") || key.equals("failure_volume")) {
                 if (!range(value, 1, 100)) return false;
             } else if (key.equals("favorite_phrases")) {
                 if (!validFavorites(value)) return false;

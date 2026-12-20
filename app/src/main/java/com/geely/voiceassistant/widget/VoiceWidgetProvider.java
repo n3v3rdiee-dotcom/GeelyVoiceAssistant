@@ -19,21 +19,29 @@ import com.geely.voiceassistant.store.SettingsStore;
 
 /** Atlas home card. The widget only paints state and never opens the microphone. */
 public class VoiceWidgetProvider extends AppWidgetProvider {
-    private static String reply = "";
-    private static long expires;
+    private static volatile String reply = "";
+    private static volatile boolean replySuccess;
+    private static int replyIcon;
+    private static volatile long expires;
 
     // Called on the main thread. No reply is stored in widget preferences.
-    public static void showReply(Context context, String text) {
+    public static void showReply(Context context, String text, boolean success, int icon) {
+        replyIcon = icon;
+        replySuccess = success;
         reply = text;
-        long deadline = android.os.SystemClock.elapsedRealtime() + 8000;
+        int seconds = new SettingsStore(context).responseSeconds();
+        long duration = seconds == 0 ? 8000 : seconds * 1000L;
+        long deadline = android.os.SystemClock.elapsedRealtime() + duration;
         expires = deadline;
+        refresh(context);
         Context app = context.getApplicationContext();
         new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
             if (expires == deadline) clearReply(app);
-        }, 8000);
+        }, duration);
     }
 
     public static void clearReply(Context context) {
+        if (reply.isEmpty()) return;
         expires = 0;
         reply = "";
         refresh(context);
@@ -123,9 +131,26 @@ public class VoiceWidgetProvider extends AppWidgetProvider {
                 ? context.getString(R.string.voice_widget_title) : style.title);
         views.setTextViewTextSize(R.id.voiceWidgetTitle, TypedValue.COMPLEX_UNIT_SP, style.titleSp);
         views.setTextViewTextSize(R.id.voiceWidgetStatus, TypedValue.COMPLEX_UNIT_SP, style.statusSp);
-        views.setTextViewText(R.id.voiceWidgetStatus, statusText(context));
-        boolean enabled = new SettingsStore(context).assistantEnabled();
-        boolean listening = enabled && AssistantState.snapshot().listening;
+        String status = statusText(context);
+        views.setTextViewText(R.id.voiceWidgetStatus, status);
+        SettingsStore settings = new SettingsStore(context);
+        boolean showing = !preview && !reply.isEmpty() && status.equals(reply);
+        if (showing && settings.colorResults()) {
+            views.setTextColor(R.id.voiceWidgetStatus, replySuccess ? 0xFF36CC89 : 0xFFFFA144);
+        }
+        boolean enabled = settings.assistantEnabled();
+        boolean listening = enabled && !showing && AssistantState.snapshot().listening;
+        if (showing) {
+            android.graphics.drawable.Drawable icon = context.getDrawable(replyIcon).mutate();
+            icon.setTint(settings.colorResults() ? (replySuccess ? 0xFF36CC89 : 0xFFFFA144) : theme.textPrimary);
+            int size = dp(context, 36);
+            android.graphics.Bitmap image = android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888);
+            icon.setBounds(0, 0, size, size);
+            icon.draw(new android.graphics.Canvas(image));
+            views.setImageViewBitmap(R.id.voiceWidgetMic, image);
+        } else {
+            views.setImageViewResource(R.id.voiceWidgetMic, R.drawable.voice_widget_mic);
+        }
         views.setViewVisibility(R.id.voiceWidgetMic, listening ? View.GONE : View.VISIBLE);
         views.setViewVisibility(R.id.voiceWidgetListen, listening ? View.VISIBLE : View.GONE);
         // Keep the same accessible identifier when the microphone is replaced by the dot.
@@ -193,7 +218,7 @@ public class VoiceWidgetProvider extends AppWidgetProvider {
             return "Помощник недоступен";
         }
         AssistantState.Snapshot state = AssistantState.snapshot();
-        if (!state.listening && state.engineReady && state.recording && state.workerAlive && !reply.isEmpty()
+        if (!reply.isEmpty()
                 && android.os.SystemClock.elapsedRealtime() < expires) return reply;
         return state.widgetLine(settings.wakeEnabled(), settings.wakePhrase());
     }

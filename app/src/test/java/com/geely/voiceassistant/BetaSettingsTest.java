@@ -6,12 +6,38 @@ import org.json.JSONObject;
 import org.junit.Test;
 
 public class BetaSettingsTest {
-    @Test public void visualModesKeepOriginalSpeechFallback() {
+    @Test public void visualModesAreExclusiveAndKeepExplicitOptOut() {
+        assertEquals(ReplyDisplay.AUTO, ReplyDisplay.mode(0));
+        assertEquals(ReplyDisplay.AUTO, ReplyDisplay.mode(2));
+        assertEquals(ReplyDisplay.OFF, ReplyDisplay.mode(3));
         for (int mode = 0; mode < 4; mode++) {
-            assertEquals(mode == 0 || mode == 2, ReplyDisplay.popup(mode));
-            assertEquals(mode < 2, ReplyDisplay.notification(mode, false));
-            assertFalse(ReplyDisplay.notification(mode, true));
+            assertEquals(mode == 1, ReplyDisplay.notification(ReplyDisplay.mode(mode), false));
+            assertFalse(ReplyDisplay.notification(ReplyDisplay.mode(mode), true));
         }
+    }
+
+    @Test public void silentRetryDoesNotReplaceRecognitionError() {
+        assertTrue(ReplyDisplay.showVisual(ReplyDisplay.AUTO, UsageData.Result.TIMEOUT, false));
+        assertFalse(ReplyDisplay.showVisual(ReplyDisplay.AUTO, UsageData.Result.TIMEOUT, true));
+        assertTrue(ReplyDisplay.showVisual(ReplyDisplay.AUTO, UsageData.Result.UNKNOWN, true));
+        assertTrue(ReplyDisplay.showVisual(ReplyDisplay.AUTO, UsageData.Result.OK, true));
+        assertFalse(ReplyDisplay.showVisual(ReplyDisplay.NOTIFICATION, UsageData.Result.OK, false));
+        assertFalse(ReplyDisplay.showVisual(ReplyDisplay.OFF, UsageData.Result.UNKNOWN, false));
+    }
+
+    @Test public void onlyConfirmedVisibleWidgetReplacesCloud() {
+        assertTrue(ReplyDisplay.widget(true, true));
+        assertFalse(ReplyDisplay.widget(false, true));
+        assertFalse(ReplyDisplay.widget(true, null));
+        assertFalse(ReplyDisplay.widget(true, false));
+    }
+
+    @Test public void recognitionAndExecutionFailuresHaveDifferentIcons() {
+        int unknown = ReplyDisplay.icon(UsageData.Result.UNKNOWN);
+        assertEquals(unknown, ReplyDisplay.icon(UsageData.Result.TIMEOUT));
+        assertNotEquals(unknown, ReplyDisplay.icon(UsageData.Result.FAILED));
+        assertNotEquals(unknown, ReplyDisplay.icon(UsageData.Result.OK));
+        assertNotEquals(ReplyDisplay.icon(UsageData.Result.FAILED), ReplyDisplay.icon(UsageData.Result.OK));
     }
 
     @Test public void oldBackupAndNewAudioRanges() throws Exception {

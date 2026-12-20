@@ -33,11 +33,27 @@ public final class BackupImport {
         return apply(dir, preferences, root, java.util.Collections.emptyMap());
     }
 
+    private static volatile boolean applying;
+
+    public static boolean applying() { return applying; }
+
     static synchronized boolean apply(File dir, Preferences preferences, JSONObject root,
+                                      Map<String, Preferences> groups) {
+        applying = true;
+        try {
+            return applyLocked(dir, preferences, root, groups);
+        } finally {
+            applying = false;
+        }
+    }
+
+    private static boolean applyLocked(File dir, Preferences preferences, JSONObject root,
                                       Map<String, Preferences> groups) {
         if (!BackupCodec.valid(root)) {
             return false;
         }
+        ImportJournal journal = new ImportJournal(dir);
+        journal.recover(preferences, groups);
         Map<String, String> previousFiles = snapshotFiles(dir);
         Map<String, ?> previousPrefs = preferences.snapshot();
         Map<String, String> touched = new LinkedHashMap<>();
@@ -54,16 +70,20 @@ public final class BackupImport {
                     throw new IllegalStateException("Backup write failed for " + key);
                 }
             }
+            for (String key : BackupCodec.GROUPS) {
+                if (!root.has(key)) continue;
+                Preferences group = groups.get(key);
+                if (group == null) throw new IllegalStateException("Missing preferences " + key);
+                previousGroups.put(key, group.snapshot());
+            }
+            journal.prepare(root, previousFiles, previousPrefs, previousGroups);
             settingsTouched = root.has("settings");
             if (settingsTouched && !preferences.replace(BackupCodec.allowedSettings(root.optJSONObject("settings")))) {
                 throw new IllegalStateException("Settings write failed");
             }
             for (String key : BackupCodec.GROUPS) {
                 if (!root.has(key)) continue;
-                Preferences group = groups.get(key);
-                if (group == null) throw new IllegalStateException("Missing preferences " + key);
-                previousGroups.put(key, group.snapshot());
-                if (!group.replace(root.optJSONObject(key))) throw new IllegalStateException("Cannot write " + key);
+                if (!groups.get(key).replace(root.optJSONObject(key))) throw new IllegalStateException("Cannot write " + key);
             }
             for (String key : FILES) {
                 if (!root.has(key)) {
@@ -77,6 +97,7 @@ public final class BackupImport {
                 }
             }
             deleteTree(staging);
+            journal.finish();
             return true;
         } catch (Exception error) {
             IllegalStateException rollback = new IllegalStateException("Backup rollback failed", error);
@@ -102,11 +123,22 @@ public final class BackupImport {
                 deleteTree(staging);
             }
             if (rollback.getSuppressed().length > 0) throw rollback;
+            journal.finish();
             if (error instanceof RuntimeException) {
                 throw (RuntimeException) error;
             }
             throw new IllegalStateException("Backup import failed", error);
         }
+    }
+
+    public static synchronized void recover(android.content.Context app) {
+        File dir = new File(app.getFilesDir(), "library");
+        ImportJournal journal = new ImportJournal(dir);
+        if (!journal.pending()) return;
+        Map<String, Preferences> groups = new LinkedHashMap<>();
+        for (String key : BackupCodec.GROUPS) groups.put(key, sharedPreferences(app.getSharedPreferences(key, 0)));
+        journal.recover(sharedPreferences(new SettingsStore(app).raw()), groups);
+        deleteTree(new File(dir, "import-staging"));
     }
 
     public static Preferences sharedPreferences(android.content.SharedPreferences prefs) {

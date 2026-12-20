@@ -33,6 +33,33 @@ public final class SessionAudio {
     private static volatile String lastFocus = "не запрашивался";
     public static String lastFocus() { return lastFocus; }
     private boolean held;
+    private boolean marked;
+    private static final String RECOVERY = "duck_recovery";
+
+    // A process killed during ducking cannot safely restore a different route on restart.
+    // Detect a remaining temporary level, never raise the stream from this check.
+    public static void checkInterrupted(Context app) {
+        var prefs = app.getSharedPreferences(RECOVERY, Context.MODE_PRIVATE);
+        int target = prefs.getInt("temporary", -1);
+        if (target < 0) return;
+        try {
+            AudioManager manager = app.getSystemService(AudioManager.class);
+            if (manager == null) return;
+            boolean warn = target == manager.getStreamVolume(AudioManager.STREAM_MUSIC);
+            prefs.edit().remove("temporary").putBoolean("warning", warn).apply();
+        } catch (RuntimeException unavailable) {
+            Log.w(TAG, "Cannot check previous media level");
+        }
+    }
+
+    public static boolean interrupted(Context app) {
+        return app.getSharedPreferences(RECOVERY, Context.MODE_PRIVATE).getBoolean("warning", false);
+    }
+
+    public static void dismissWarning(Context app) {
+        app.getSharedPreferences(RECOVERY, Context.MODE_PRIVATE).edit().remove("warning").apply();
+    }
+
     private boolean mediaKeyPaused;
     private final List<MediaController> paused = new ArrayList<MediaController>();
 
@@ -70,7 +97,12 @@ public final class SessionAudio {
                 if (!audio.isVolumeFixed() && !audio.isStreamMute(AudioManager.STREAM_MUSIC)) {
                     int stream = AudioManager.STREAM_MUSIC;
                     int target = volume.lower(audio.getStreamVolume(stream), audio.getStreamMinVolume(stream), settings.duckPercent());
-                    if (target >= 0) audio.setStreamVolume(stream, target, 0);
+                    if (target >= 0) {
+                        audio.setStreamVolume(stream, target, 0);
+                        marked = true;
+                        context.getSharedPreferences(RECOVERY, Context.MODE_PRIVATE).edit()
+                                .putInt("temporary", target).apply();
+                    }
                 }
             }
         } catch (RuntimeException failure) {
@@ -87,10 +119,18 @@ public final class SessionAudio {
             int stream = AudioManager.STREAM_MUSIC;
             int original = volume.release(audio.isStreamMute(stream) ? -1 : audio.getStreamVolume(stream));
             if (original >= 0) audio.setStreamVolume(stream, original, 0);
+            if (marked) {
+                marked = false;
+                context.getSharedPreferences(RECOVERY, Context.MODE_PRIVATE).edit().remove("temporary").apply();
+            }
         } catch (RuntimeException failure) {
             volume.release(-1);
             Diagnostics.record(Event.AUDIO_ERROR);
             Log.w(TAG, "volume restore failed", failure);
+            if (marked) {
+                marked = false;
+                checkInterrupted(context);
+            }
         }
     }
 

@@ -11,6 +11,26 @@ import java.util.List;
 public final class CarModule implements CommandModule {
     private final SettingsStore settings;
     private final CarAdapter car;
+    private final java.util.Set<String> writes = new java.util.HashSet<>();
+    private boolean uncertain;
+    private boolean inTurn;
+
+    void beginTurn(String utterance) {
+        uncertain = CarCatalog.uncertain(com.geely.voiceassistant.voice.PhraseSplit.normalize(utterance));
+        writes.clear();
+        inTurn = true;
+    }
+
+    void endTurn() {
+        inTurn = uncertain = false;
+        writes.clear();
+    }
+
+    static boolean repeatedWrite(java.util.Set<String> seen, CarCatalog.Action action) {
+        // Preserve deliberate relative adjustments and read-only queries.
+        if (action.kind != CarCatalog.Kind.WRITE || action.adjust != 0 || action.then != null) return false;
+        return !seen.add(action.property + "/" + action.area + "/" + action.intTarget + "/" + action.floatTarget);
+    }
 
     public CarModule(Context context, SettingsStore settings, CarAdapter car) {
         this.settings = settings;
@@ -38,6 +58,10 @@ public final class CarModule implements CommandModule {
                 }
             }
         }
+        if (inTurn && action.kind == CarCatalog.Kind.WRITE && (uncertain || repeatedWrite(writes, action))) {
+            Diagnostics.record(Event.CAR_BLOCKED);
+            return CommandResult.fail(uncertain ? "Уточните команду автомобиля" : "Повтор команды пропущен");
+        }
         CarAdapter.Outcome outcome = car.apply(action);
         if (!outcome.ok) {
             return CommandResult.fail(outcome.message);
@@ -50,7 +74,7 @@ public final class CarModule implements CommandModule {
         return CarCatalog.spokenPhrases();
     }
 
-    private boolean blocked(CarCatalog.Action action) {
+    boolean blocked(CarCatalog.Action action) {
         return CarCatalog.unavailableOnModel(action, settings.effectiveCarModel())
                 || (action.preparation && settings.functionDisabled("prepare"))
                 || settings.functionDisabled(action.family);

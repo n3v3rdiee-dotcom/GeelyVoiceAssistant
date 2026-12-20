@@ -73,7 +73,8 @@ public final class AssistantService extends Service {
     private volatile int automaticStartId;
     private int micStartFailures;
     private boolean promptOnStop;
-    private Thread worker;
+    private static final CaptureWorker CAPTURE = new CaptureWorker();
+    private java.util.concurrent.Future<?> worker;
     private static volatile boolean sessionLive;
     private volatile boolean running;
     private volatile boolean session;
@@ -93,9 +94,9 @@ public final class AssistantService extends Service {
     private volatile boolean debugSession;
     private Usage usage;
     private long sessionDeadline;
+    private boolean retryAfterUnknown;
     private boolean wakePreview;
     private boolean micFailureLogged;
-    private String sessionHeard = "";
     private String lastWakeHeard = "";
     private AssistantState.Snapshot lastPublished;
     private final PollGate cabinPoll = new PollGate(500);
@@ -231,27 +232,10 @@ public final class AssistantService extends Service {
         if (observingScreen) unregisterReceiver(screenReceiver);
         main.removeCallbacks(checkWake);
         if (SystemHealth.activeCar == car) SystemHealth.activeCar = null;
-        Thread current = worker;
-        if (current != null) {
-            current.interrupt();
-            try {
-                current.join(2500);
-            } catch (InterruptedException interrupted) {
-                Thread.currentThread().interrupt();
-            }
-        }
-        if (current != null && current.isAlive()) {
-            Log.w(TAG, "voice worker still running at destroy");
-        } else {
-            if (sessionAudio != null) {
-                sessionAudio.end();
-            }
-            if (mic != null) {
-                mic.close();
-            }
-            AssistantState.noteStopped();
-            VoiceWidgetProvider.refresh(this);
-        }
+        // The worker owns AudioRecord for its entire lifetime, including teardown.
+        if (worker != null) worker.cancel(true);
+        AssistantState.noteStopped();
+        VoiceWidgetProvider.refresh(this);
         if (car != null) car.disconnectRadio();
         if (speaker != null) {
             speaker.stop();
@@ -269,10 +253,7 @@ public final class AssistantService extends Service {
 
     private void startWorker() {
         running = true;
-        AssistantState.noteWorker(true);
-        VoiceChain.noteWorker(true);
-        worker = new Thread(this::loop, "gva-mic");
-        worker.start();
+        worker = CAPTURE.start(this::loop);
     }
 
     private void queuePhrase(String phrase) {
@@ -374,8 +355,11 @@ public final class AssistantService extends Service {
     }
 
     private void loop() {
+        if (!running) return;
+        AssistantState.noteWorker(true);
+        VoiceChain.noteWorker(true);
         try {
-            reloadEngine();
+            recoverEngine();
             short[] buffer = new short[1600];
             long nextDiagnostic = 0;
             while (running) {
@@ -474,6 +458,7 @@ public final class AssistantService extends Service {
                 mic.reopenOnce(settings.noiseSuppress(), settings.echoCancel());
             }
             read = mic.read(buffer);
+            if (!running) return nextDiagnostic;
             publishMic();
             if (recoverStalledMic(read)) return nextDiagnostic;
             if (read < 0) {
@@ -693,7 +678,7 @@ public final class AssistantService extends Service {
 
     private void followSession(short[] buffer, int read) {
         engine.accept(buffer, read);
-        sessionHeard = engine.partial();
+        String sessionHeard = engine.partial();
         boolean endpoint = engine.endpoint();
         VoiceChain.noteDecode(sessionHeard, endpoint);
         boolean timedOut = SystemClock.elapsedRealtime() >= sessionDeadline;
@@ -716,9 +701,6 @@ public final class AssistantService extends Service {
             }
         }
         String text = engine.finishUtterance();
-        if (text == null || text.trim().isEmpty()) {
-            text = sessionHeard;
-        }
         VoiceChain.noteFinal(text);
         boolean timeout = text == null || text.trim().isEmpty();
         finishWithText(text, timeout);
@@ -810,12 +792,12 @@ public final class AssistantService extends Service {
             return;
         }
         usage.begin();
+        retryAfterUnknown = false;
         wakePreview = preview;
         if (!preview) clearWakeTail();
         session = true;
         sessionLive = true;
         debugSession = "debug".equals(source);
-        sessionHeard = "";
         sessionDeadline = SystemClock.elapsedRealtime() + settings.listenTimeoutMs();
         if (preview) Diagnostics.record(Event.WAKE_PREVIEW);
         else if (debugSession) Diagnostics.record(Event.DEBUG_START);
@@ -826,7 +808,11 @@ public final class AssistantService extends Service {
             AssistantState.noteListening(true);
             publishStatus();
             enterForeground(getString(R.string.notification_listen));
-            main.post(this::showIslandIfNeeded);
+            main.post(() -> {
+                CommandPopup.clear();
+                VoiceWidgetProvider.clearReply(this);
+                showIslandIfNeeded();
+            });
             usage.ready("wake".equals(source), preview);
             if (!preview && engine != null) {
                 engine.resetUtterance();
@@ -835,7 +821,7 @@ public final class AssistantService extends Service {
                 Log.i(TAG, "wake feedback ready preview=" + preview);
             }
             if (!debugSession) {
-                new Thread(() -> Earcons.playStart(settings.earconsEnabled(), settings.cueVolume(), settings.cueTone()), "gva-earcon").start();
+                Earcons.playCue(settings, SettingsStore.Cue.START, false);
             }
         } catch (RuntimeException error) {
             Diagnostics.record(Event.SESSION_ERROR);
@@ -868,6 +854,7 @@ public final class AssistantService extends Service {
     }
 
     private boolean handleCommand(String text, boolean timeout) {
+        if (com.geely.voiceassistant.store.BackupImport.applying()) return false;
         long received = SystemClock.elapsedRealtime();
         UsageData.Result result = UsageData.Result.TIMEOUT;
         long routeMs = 0;
@@ -903,27 +890,42 @@ public final class AssistantService extends Service {
                 if (engine != null) {
                     engine.resetUtterance();
                 }
-            } else {
-                // Popup shows the action being performed, not the raw transcript.
-                if (ReplyDisplay.popup(settings.replyMode())) showCommandStartingPopup(reply);
             }
+        }
+        int replyMode = ReplyDisplay.mode(settings.replyMode());
+        if (ReplyDisplay.showVisual(replyMode, result, retryAfterUnknown) && running && !toggle.cancelled()) {
+            showVisualReply(reply, result);
         }
         usage.finish(text, reply, result, received, routeMs);
         settings.setLastResult(reply);
-        boolean spoken = settings.ttsEnabled()
-                && speaker.speakAndWait(reply, () -> !running || toggle.cancelled());
-        if (settings.ttsEnabled() && !toggle.cancelled()) {
+        boolean speak = settings.ttsEnabled() && settings.soundGain() > 0;
+        boolean spoken = speak && speaker.speakAndWait(reply, () -> !running || toggle.cancelled());
+        if (speak && !toggle.cancelled()) {
             Diagnostics.record(spoken ? Event.TTS_SPOKEN : Event.TTS_FAILED);
         }
-        if (ReplyDisplay.notification(settings.replyMode(), spoken) && running && !toggle.cancelled()) {
+        if (ReplyDisplay.notification(replyMode, spoken) && running && !toggle.cancelled()) {
             Diagnostics.record(Event.NOTIFICATION_REPLY);
-            showReplyNotification(reply);
+            showReplyNotification(reply, result);
+        }
+        // One cue for the final outcome of the whole chain, after any spoken response.
+        SettingsStore.Cue cue = resultCue(result);
+        if (cue != null && running && !toggle.cancelled()) {
+            Earcons.playCue(settings, cue, false);
         }
         if (keepSession) {
+            retryAfterUnknown = true;
             usage.nextTurn();
             sessionDeadline = SystemClock.elapsedRealtime() + settings.listenTimeoutMs();
         }
         return keepSession;
+    }
+
+    static SettingsStore.Cue resultCue(UsageData.Result result) {
+        return switch (result) {
+            case OK -> SettingsStore.Cue.SUCCESS;
+            case FAILED, UNKNOWN -> SettingsStore.Cue.FAILURE;
+            case TIMEOUT -> null;
+        };
     }
 
     private void endSession() {
@@ -937,7 +939,6 @@ public final class AssistantService extends Service {
             AssistantState.noteListening(false);
             lastPublished = null;
             main.post(() -> {
-                usage.publishReply();
                 VoiceWidgetProvider.refresh(AssistantService.this);
                 sendBroadcast(new Intent(Actions.SESSION_STOP).setPackage(getPackageName()));
             });
@@ -980,20 +981,29 @@ public final class AssistantService extends Service {
         }
     }
 
-    private void showCommandStartingPopup(String command) {
-        String text = command == null ? "" : command.trim();
-        if (text.isEmpty()) {
-            return;
-        }
-        CommandPopup.showStarting(this, text);
-        if (SpeechLog.includeText(BuildConfig.DEBUG)) {
-            Log.i(TAG, "command starting popup: " + text);
-        } else {
-            Log.i(TAG, "command starting popup posted");
-        }
+    private void showVisualReply(String reply, UsageData.Result result) {
+        String text = reply == null ? "" : reply.trim();
+        if (text.isEmpty()) return;
+        main.post(() -> {
+            if (!running || ReplyDisplay.mode(settings.replyMode()) != ReplyDisplay.AUTO) return;
+            boolean success = result == UsageData.Result.OK;
+            int icon = ReplyDisplay.icon(result);
+            boolean widget = ReplyDisplay.widget(usage.enabled("widgetReply"),
+                    com.geely.voiceassistant.widget.VoiceWidgetVisibility.widgetOnScreen());
+            CommandPopup.clear();
+            if (widget) {
+                VoiceWidgetProvider.showReply(this, UsageData.clip(text), success, icon);
+            } else {
+                VoiceWidgetProvider.clearReply(this);
+                CommandPopup.showStarting(this, text, settings, success, icon);
+            }
+            String target = widget ? "reply widget" : "reply cloud";
+            Log.i(TAG, target + (SpeechLog.includeText(BuildConfig.DEBUG) ? ": " + text : " posted"));
+        });
     }
 
-    private void showReplyNotification(String reply) {
+    private void showReplyNotification(String reply, UsageData.Result result) {
+        boolean success = result == UsageData.Result.OK;
         NotificationManager manager = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         if (manager == null) {
             return;
@@ -1012,15 +1022,17 @@ public final class AssistantService extends Service {
         }
         PendingIntent open = PendingIntent.getActivity(
                 this, 1, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
-        Notification posted = new Notification.Builder(this, "voice-reply-quiet")
+        Notification.Builder builder = new Notification.Builder(this, "voice-reply-quiet")
                 .setContentTitle(getString(R.string.app_name))
                 .setContentText(reply)
                 .setStyle(new Notification.BigTextStyle().bigText(reply))
-                .setSmallIcon(R.drawable.ic_notification)
+                .setSmallIcon(ReplyDisplay.icon(result))
                 .setContentIntent(open)
-                .setAutoCancel(true)
-                .build();
-        manager.notify(8, posted);
+                .setAutoCancel(true);
+        int seconds = settings.responseSeconds();
+        if (seconds > 0) builder.setTimeoutAfter(seconds * 1000L);
+        if (settings.colorResults()) builder.setColor(CommandPopup.color(success));
+        manager.notify(8, builder.build());
         if (SpeechLog.includeText(BuildConfig.DEBUG)) {
             Log.i(TAG, "reply notification: " + reply);
         } else {

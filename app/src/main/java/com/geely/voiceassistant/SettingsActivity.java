@@ -25,6 +25,9 @@ import android.widget.SeekBar;
 import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
+import com.geely.voiceassistant.command.CommandAliases;
+import com.geely.voiceassistant.command.CommandRouter;
+import com.geely.voiceassistant.voice.Earcons;
 import com.geely.voiceassistant.store.AtomicFiles;
 import com.geely.voiceassistant.store.SettingsStore;
 import com.geely.voiceassistant.store.UserLibrary;
@@ -228,7 +231,9 @@ public final class SettingsActivity extends Activity {
         if (!"speech".equals(id)) {
             stopSpeechProbe();
         }
-        if ("setup".equals(id)) {
+        if ("phrases".equals(id)) {
+            showPhrases();
+        } else if ("setup".equals(id)) {
             showSetup();
         } else if ("usage".equals(id)) {
             showUsage();
@@ -397,6 +402,9 @@ public final class SettingsActivity extends Activity {
         if (granted) test.addView(button("Проверить микрофон",
                 v -> startActivity(new Intent(this, MicAsrDiagnosticActivity.class))), top(8));
         test.addView(button("Проверить систему и ECarX", v -> openChild("health")), top(8));
+        LinearLayout sound = card(page, "4. Звук", "Проверьте сигнал активации и выберите громкость.");
+        sound.addView(button("Прослушать сигнал", v -> Earcons.playCue(settings, SettingsStore.Cue.START, true)), top(6));
+        sound.addView(button("Настроить звук", v -> openChild("sound")), top(6));
         page.addView(button("Завершить настройку", v -> finish()), top(10));
     }
 
@@ -419,6 +427,7 @@ public final class SettingsActivity extends Activity {
     private void showUsage() {
         Usage usage = new Usage(this);
         LinearLayout page = page("Мои команды");
+        page.addView(button("Проверка фраз и синонимы", v -> openChild("phrases")), top(6));
         LinearLayout saved = card(page, "Избранное", "Фразы для подсказки. Нажатие не выполняет команду.");
         org.json.JSONArray phrases = favorites();
         saved.addView(button("Выбрать из справочника", v -> openChild("guide")), top(6));
@@ -451,7 +460,7 @@ public final class SettingsActivity extends Activity {
                     usage.clear("stats");
                     showUsage();
                 })), top(6));
-        LinearLayout widget = card(page, "Ответ на виджете", "Ответ будет виден пассажирам. Через 8 секунд вернётся обычный статус.");
+        LinearLayout widget = card(page, "Ответ на виджете", "В режиме «Облако или виджет» ответ будет виден пассажирам. Если выключить, останется облако. Время показа задаётся в разделе «Речь», по умолчанию 8 секунд.");
         widget.addView(toggle("Показывать последний ответ", usage.enabled("widgetReply"), checked -> {
             usage.enable("widgetReply", checked);
             if (!checked) VoiceWidgetProvider.clearReply(this);
@@ -489,6 +498,9 @@ public final class SettingsActivity extends Activity {
                     + "\nДо текста " + item.optLong("listen") + " мс · выполнение " + item.optLong("route") + " мс";
             LinearLayout row = card(page, phrase, detail);
             row.addView(label(item.optString("reply")));
+            if (unknown && !phrase.isEmpty()) row.addView(button("Найти похожую команду",
+                    v -> startActivity(new Intent(this, SettingsActivity.class).putExtra(EXTRA_SECTION, "phrases")
+                            .putExtra("sample", phrase))), top(6));
             if (!unknown && !phrase.isEmpty()) row.addView(favoriteButton(phrase, saved), top(6));
         }
     }
@@ -514,6 +526,73 @@ public final class SettingsActivity extends Activity {
             else draw.accept(favorites());
         });
         return item;
+    }
+
+    private void showPhrases() {
+        LinearLayout page = page("Проверка фраз и синонимы");
+        LinearLayout block = card(page, "Проверка без выполнения",
+                "Введите команду без фразы активации. Проверяется смысл, а не состояние автомобиля или приложений.");
+        String sample = getIntent().getStringExtra("sample");
+        EditText input = field(sample == null ? "" : sample, "Например, какая температура");
+        block.addView(input);
+        TextView result = hint("");
+        TextView check = button("Проверить фразу", v -> {
+            String text = input.getText().toString().trim();
+            if (text.length() > 512) { result.setText(R.string.preview_too_long); return; }
+            v.setEnabled(false);
+            Context app = getApplicationContext();
+            new Thread(() -> {
+                String description;
+                try {
+                    String preview = phraseRouter(app).preview(text);
+                    String similar = preview.contains("Не распознано") ? CommandGuide.load(app).suggestion(text) : "";
+                    description = preview + (similar.isEmpty() ? "" : "\nВозможно, вы имели в виду «" + similar + "»?");
+                } catch (RuntimeException e) { description = "Не удалось проверить фразу"; }
+                String value = description;
+                runOnUiThread(() -> {
+                    if (isDestroyed()) return;
+                    result.setText(value);
+                    v.setEnabled(true);
+                });
+            }, "gva-preview-command").start();
+        });
+        block.addView(check, top(6));
+        block.addView(result);
+        if (sample != null) check.performClick();
+        LinearLayout aliases = card(page, "Синонимы", "Сначала проверяются обычные команды. Синоним запускает одну команду по точному совпадению.");
+        EditText name = field("", "Своя фраза, например «мне душно»");
+        EditText target = field("", "Команда, например «включи кондиционер»");
+        aliases.addView(name);
+        aliases.addView(target);
+        aliases.addView(button("Подставить фразу из проверки",
+                v -> target.setText(input.getText().toString())), top(6));
+        aliases.addView(button("Открыть справочник", v -> openChild("guide")), top(6));
+        aliases.addView(button("Добавить синоним", v -> {
+            String key = com.geely.voiceassistant.voice.PhraseSplit.normalize(name.getText().toString());
+            String command = com.geely.voiceassistant.voice.PhraseSplit.normalize(target.getText().toString());
+            String error = phraseRouter(this).aliasError(key, command);
+            if (error != null) { name.setError(error); return; }
+            var map = CommandAliases.read(settings);
+            if (map.containsKey(key)) { name.setError("Этот синоним уже добавлен"); return; }
+            if (map.size() >= 50) { name.setError("Можно сохранить до 50 синонимов"); return; }
+            confirm("Добавить синоним?", "«" + key + "» → «" + command + "»", "Добавить", () -> {
+                map.put(key, command);
+                CommandAliases.save(settings, map);
+                showPhrases();
+            });
+        }), top(8));
+        CommandAliases.read(settings).forEach((key, value) -> aliases.addView(button(
+                key + " → " + value + "  ·  Удалить", v -> confirm("Удалить синоним?", key, "Удалить", () -> {
+                    var map = CommandAliases.read(settings);
+                    map.remove(key);
+                    CommandAliases.save(settings, map);
+                    showPhrases();
+                })), top(6)));
+    }
+
+    private static CommandRouter phraseRouter(Context context) {
+        return new CommandRouter(context, new SettingsStore(context), new UserLibrary(context),
+                new com.geely.voiceassistant.car.CarAdapter(context));
     }
 
     private void showGuide() {
@@ -631,6 +710,19 @@ public final class SettingsActivity extends Activity {
                 : missing.isEmpty() ? "Нужные разрешения выданы."
                 : "Нужны разрешения — " + missing));
         report.addView(button("Проверить ещё раз", v -> showHealth()), top(10));
+        Usage usage = new Usage(this);
+        LinearLayout history = card(page, "Проверки после включения экрана",
+                "Последние 10 проверок микрофона, распознавания и ECarX хранятся только на устройстве.");
+        history.addView(toggle("Сохранять проверки", usage.enabled("wakeHistory"),
+                on -> usage.enable("wakeHistory", on)));
+        var reports = UsageData.list(getSharedPreferences("private_usage", MODE_PRIVATE).getString("checks", "[]"));
+        if (reports.length() > 0) {
+            history.addView(button("Очистить проверки", v -> {
+                usage.clear("checks");
+                showHealth();
+            }), top(6));
+            for (int i = 0; i < reports.length(); i++) history.addView(hint(reports.optString(i)));
+        }
         LinearLayout tools = group(page, "Помощь");
         tools.addView(menuRow("Разрешения", "Проверить и изменить доступы", () -> openChild("permissions")));
         tools.addView(menuRow("Сообщить о проблеме", "Записать и приложить журнал", () -> openChild("diagnostics")));
@@ -682,10 +774,21 @@ public final class SettingsActivity extends Activity {
         card.addView(toggle("Произносить ответ", settings.ttsEnabled(), settings::setTtsEnabled));
         card.addView(seek("Громкость речи, %", settings.speechVolume(), 1, 100,
                 value -> settings.raw().edit().putInt("speech_volume", value).apply()));
+        card.addView(toggle("Цвет результата — зелёный или оранжевый", settings.colorResults(),
+                value -> settings.raw().edit().putBoolean("color_results", value).apply()));
+        card.addView(seek("Время ответа, с", settings.responseSeconds(), 0, 8,
+                value -> settings.raw().edit().putInt("response_seconds", value).apply()));
+        card.addView(hint("0 сохраняет прежнее время. Для точной длительности всплывающего сообщения нужен доступ поверх приложений."));
         card.addView(label("Показывать результат"), top(12));
-        card.addView(choice(new String[]{"Оба", "Уведомление", "Всплывающее", "Без сообщений"},
-                settings.replyMode(), value -> settings.raw().edit().putInt("reply_mode", value).apply()), top(8));
-        card.addView(hint("Всплывающее сообщение появляется для распознанных команд. Уведомление приходит, если ответ не озвучен. Настройки виджета независимы."));
+        int mode = ReplyDisplay.mode(settings.replyMode());
+        card.addView(choice(new String[]{"Облако или виджет", "Уведомление", "Без сообщений"},
+                mode == ReplyDisplay.OFF ? 2 : mode, value -> {
+                    settings.raw().edit().putInt("reply_mode", value == 2 ? ReplyDisplay.OFF : value).apply();
+                    CommandPopup.clear();
+                    VoiceWidgetProvider.clearReply(this);
+                }), top(8));
+        card.addView(hint("Если виджет виден, ответ появится в нём. В остальных случаях — в облаке. "
+                + "Показ на виджете можно отключить в разделе «Мои команды». Уведомление приходит, если ответ не озвучен."));
         card.addView(toggle("Короткие ответы", settings.shortReplies(), settings::setShortReplies));
         card.addView(label("Аудио канал"), top(12));
         int selected = settings.audioChannel() == 3 ? 1 : 0;
@@ -723,16 +826,46 @@ public final class SettingsActivity extends Activity {
         }
     }
 
+    private void cueCard(LinearLayout page, SettingsStore.Cue cue, String title, String description) {
+        LinearLayout card = card(page, title, description);
+        card.addView(toggle("Звуковой сигнал", settings.cueEnabled(cue),
+                enabled -> settings.setCueEnabled(cue, enabled)));
+        card.addView(choice(new String[]{"Колокольчик", "Маримба", "Две ноты", "Капля", "Аккорд", "Классика"},
+                settings.cueTone(cue), value -> {
+                    settings.setCueTone(cue, value);
+                    Earcons.playCue(settings, cue, true);
+                }, 3, false), top(8));
+        card.addView(seek("Громкость, %", settings.cueVolume(cue), 1, 100,
+                value -> settings.setCueVolume(cue, value)));
+        TextView preview = button("Прослушать сигнал", v -> Earcons.playCue(settings, cue, true));
+        preview.setSoundEffectsEnabled(false);
+        card.addView(preview, top(6));
+    }
+
     private void showSound() {
         LinearLayout page = page("Звук");
+        android.content.SharedPreferences prefs = settings.raw();
+        LinearLayout profile = card(page, "Профиль звука", "Меняет только громкость сигналов и речи помощника. Обычный — 100%, тихий — 50%.");
+        profile.addView(choice(new String[]{"Обычный", "Тихий", "Без звука", "Свой"},
+                prefs.getInt("sound_profile", 0), n -> prefs.edit().putInt("sound_profile", n).apply()), top(6));
+        profile.addView(seek("Громкость профиля «Свой», %", prefs.getInt("custom_gain", 100), 1, 100,
+                n -> prefs.edit().putInt("custom_gain", n).apply()));
+        profile.addView(toggle("Ночное снижение громкости", prefs.getBoolean("night_enabled", false),
+                on -> prefs.edit().putBoolean("night_enabled", on).apply()));
+        profile.addView(seek("Начало, час", prefs.getInt("night_start", 22), 0, 23,
+                n -> prefs.edit().putInt("night_start", n).apply()));
+        profile.addView(seek("Окончание, час", prefs.getInt("night_end", 7), 0, 23,
+                n -> prefs.edit().putInt("night_end", n).apply()));
+        profile.addView(seek("Ночью, % от дневной громкости", prefs.getInt("night_gain", 50), 1, 100,
+                n -> prefs.edit().putInt("night_gain", n).apply()));
+        profile.addView(hint("Одинаковые часы отключают снижение. В режиме «Без звука» предпрослушивание выключено."));
+        page.addView(hint("Нажмите на название, чтобы выбрать и услышать сигнал. Громкость каждого сигнала настраивается отдельно."));
+        cueCard(page, SettingsStore.Cue.START, "Активация", "Когда помощник начинает слушать.");
+        cueCard(page, SettingsStore.Cue.SUCCESS, "Команда выполнена", "Один сигнал после успешного выполнения всей команды.");
+        cueCard(page, SettingsStore.Cue.FAILURE, "Команда не выполнена",
+                "При ошибке или нераспознанной фразе. Отмена и тишина без сигнала.");
         LinearLayout card = card(page, "Во время слушания",
                 "Пока помощник слушает команду и отвечает, чужая музыка приглушается или ставится на паузу и возвращается после сессии.");
-        card.addView(toggle("Сигнал начала", settings.earconsEnabled(), settings::setEarconsEnabled));
-        card.addView(choice(new String[]{"Обычный", "Низкий", "Восходящий"}, settings.cueTone(),
-                value -> settings.raw().edit().putInt("cue_tone", value).apply()), top(8));
-        card.addView(seek("Громкость сигнала, %", settings.cueVolume(), 1, 100, settings::setCueVolume));
-        card.addView(button("Прослушать сигнал", v -> new Thread(() ->
-                com.geely.voiceassistant.voice.Earcons.playStart(true, settings.cueVolume(), settings.cueTone()), "gva-preview").start()), top(6));
         card.addView(label("Другой звук во время слушания"), top(12));
         String mode = settings.otherAudioMode();
         int selected = SettingsStore.OTHER_AUDIO_PAUSE.equals(mode) ? 1
@@ -814,13 +947,15 @@ public final class SettingsActivity extends Activity {
         cloud.addView(hint("При 100% видны только текст и микрофон."));
         cloud.addView(toggle("Прямоугольное облако", prefs.getBoolean("cloud_square", false),
                 on -> prefs.edit().putBoolean("cloud_square", on).apply()));
+        cloud.addView(toggle("Уровень микрофона вместо пульсации", prefs.getBoolean("cloud_level", false),
+                on -> prefs.edit().putBoolean("cloud_level", on).apply()));
         cloud.addView(toggle("Пульсирующий микрофон", prefs.getBoolean("cloud_animate", false),
                 on -> prefs.edit().putBoolean("cloud_animate", on).apply()));
         cloud.addView(hint("Если системные анимации отключены, при прослушивании останется статичный индикатор."));
         cloud.addView(button("Сбросить настройки облака", v -> confirm("Сбросить настройки облака?",
                 "Вернутся графитовый фон с прозрачностью 80%, обычный размер и положение по центру.", "Сбросить", () -> {
                     prefs.edit().remove("cloud_position").remove("cloud_color").remove("cloud_opacity")
-                            .remove("cloud_square").remove("cloud_animate").remove("island_scale_percent").apply();
+                            .remove("cloud_square").remove("cloud_level").remove("cloud_animate").remove("island_scale_percent").apply();
                     showAppearance();
                 })), top(8));
     }
@@ -1150,10 +1285,20 @@ public final class SettingsActivity extends Activity {
     }
 
     private LinearLayout choice(String[] options, int selected, IntSink sink) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
+        return choice(options, selected, sink, options.length, true);
+    }
+
+    private LinearLayout choice(String[] options, int selected, IntSink sink, int columns, boolean clickSound) {
+        LinearLayout group = new LinearLayout(this);
+        group.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout row = null;
         TextView[] segments = new TextView[options.length];
         for (int i = 0; i < options.length; i++) {
+            if (i % columns == 0) {
+                row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                group.addView(row, top(i == 0 ? 0 : 6));
+            }
             int index = i;
             TextView segment = Graphite.text(this, options[i], 14, Graphite.TEXT, false);
             segment.setGravity(Gravity.CENTER);
@@ -1161,6 +1306,7 @@ public final class SettingsActivity extends Activity {
             segment.setMaxLines(2);
             segment.setPadding(dp(8), dp(11), dp(8), dp(11));
             segment.setClickable(true);
+            segment.setSoundEffectsEnabled(clickSound);
             paintSegment(segment, i == selected);
             segment.setOnClickListener(v -> {
                 for (int j = 0; j < segments.length; j++) {
@@ -1169,16 +1315,15 @@ public final class SettingsActivity extends Activity {
                 sink.set(index);
             });
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            if (i > 0) {
-                params.leftMargin = dp(6);
-            }
+            if (i % columns != 0) params.leftMargin = dp(6);
             row.addView(segment, params);
             segments[i] = segment;
         }
-        return row;
+        return group;
     }
 
     private void paintSegment(TextView segment, boolean selected) {
+        segment.setSelected(selected);
         segment.setBackground(rounded(selected ? Appearance.accent(this) : Graphite.RAISED, 8));
         segment.setTextColor(selected ? ON_ACCENT : Graphite.TEXT);
     }
@@ -1310,39 +1455,41 @@ public final class SettingsActivity extends Activity {
     }
 
     private void importFile(File file) {
-        try (FileInputStream input = new FileInputStream(file)) {
-            importText(readAll(input));
-        } catch (Exception error) {
-            Toast.makeText(this, "Копия не прочитана", Toast.LENGTH_SHORT).show();
-        }
+        importBackup(() -> new FileInputStream(file));
     }
 
     private void importUri(Uri uri) {
-        try (InputStream input = getContentResolver().openInputStream(uri)) {
-            if (input == null) {
-                Toast.makeText(this, "Копия не прочитана", Toast.LENGTH_SHORT).show();
-                return;
-            }
-            importText(readAll(input));
-        } catch (Exception error) {
-            Toast.makeText(this, "Копия не прочитана", Toast.LENGTH_SHORT).show();
-        }
+        importBackup(() -> getContentResolver().openInputStream(uri));
     }
 
-    private void importText(String text) {
-        try {
-            JSONObject root = new JSONObject(text);
-            if (!new UserLibrary(this).importAll(settings, root)) {
-                Toast.makeText(this, "Это не копия GeelyVoiceAssistant", Toast.LENGTH_SHORT).show();
-                return;
+    private void importBackup(java.util.concurrent.Callable<InputStream> source) {
+        AlertDialog progress = new AlertDialog.Builder(this).setMessage("Загрузка копии…")
+                .setCancelable(false).show();
+        new Thread(() -> {
+            String failure = null;
+            try {
+                String text;
+                try (InputStream input = source.call()) {
+                    if (input == null) throw new java.io.IOException();
+                    text = readAll(input);
+                }
+                JSONObject root = new JSONObject(text);
+                if (!new UserLibrary(this).importAll(settings, root)) failure = "Это не копия GeelyVoiceAssistant";
+            } catch (Exception error) {
+                failure = "Копия не прочитана";
             }
-            reload();
-            VoiceWidgetProvider.refresh(this);
-            Toast.makeText(this, "Копия загружена", Toast.LENGTH_SHORT).show();
-            recreate();
-        } catch (Exception error) {
-            Toast.makeText(this, "Копия не прочитана", Toast.LENGTH_SHORT).show();
-        }
+            String message = failure;
+            runOnUiThread(() -> {
+                if (message == null) {
+                    reload();
+                    VoiceWidgetProvider.refresh(this);
+                }
+                if (isDestroyed() || isFinishing()) return;
+                progress.dismiss();
+                Toast.makeText(this, message == null ? "Копия загружена" : message, Toast.LENGTH_SHORT).show();
+                if (message == null) recreate();
+            });
+        }, "gva-import").start();
     }
 
     private static String readAll(InputStream input) throws Exception {

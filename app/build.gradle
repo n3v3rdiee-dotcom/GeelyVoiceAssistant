@@ -10,8 +10,8 @@ android {
         applicationId = "com.geely.voiceassistant"
         minSdk = 28
         targetSdk = 36
-        versionCode = 8
-        versionName = "0.7.1-beta"
+        versionCode = 9
+        versionName = "0.8-beta"
         ndk {
             abiFilters "arm64-v8a", "armeabi-v7a", "x86_64"
         }
@@ -86,4 +86,13 @@ dependencies {
     implementation "org.jetbrains.kotlin:kotlin-stdlib:2.2.0"
     testImplementation "junit:junit:4.13.2"
     testImplementation "org.json:json:20240303"
+}
+
+// Explicit local release gate. The standard CI build has no connected Geely head unit.
+tasks.register("verifyGeelyRelease", Exec) {
+    group = "verification"
+    description = "Check both APKs, Atlas, ECarX, OneOS, CarPlay and Android Auto on Geely_API_30"
+    dependsOn "assembleDebug", "assembleRelease", "testDebugUnitTest", "testReleaseUnitTest", "lintDebug", "lintRelease"
+    workingDir rootDir
+    commandLine providers.gradleProperty("geelyPython").getOrElse("python3"), "-B", "tools/check_projection.py"
 }

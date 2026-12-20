@@ -14,6 +14,51 @@ import org.junit.Assert;
 import org.junit.Test;
 
 public class BackupImportTest {
+    @Test public void processDeathRollsBackFilesGroupsAndTypedPreferences() throws Exception {
+        File dir = Files.createTempDirectory("gva-killed").toFile();
+        MemoryPreferences prefs = new MemoryPreferences(), widget = new MemoryPreferences();
+        prefs.values.put("old", 7L);
+        prefs.values.put("scale", 1.5f);
+        prefs.values.put("functions", java.util.Set.of("windows"));
+        widget.values.put("theme", 2);
+        var old = prefs.snapshot();
+        File scripts = new File(dir, "scripts.json");
+        Assert.assertTrue(AtomicFiles.write(scripts, "[]"));
+        JSONObject root = new JSONObject().put("format", BackupCodec.FORMAT).put("version", 1)
+                .put("settings", new JSONObject().put("assistant_enabled", true))
+                .put("gva_widget", new JSONObject().put("theme", 0))
+                .put("scripts", new JSONArray().put(new JSONObject().put("phrase", "новый")))
+                .put("shortcuts", new JSONArray());
+        Map<String, BackupImport.Preferences> groups = Map.of("gva_widget", widget);
+        class Killed extends Error { }
+        BackupImport.writer = (file, text) -> {
+            Assert.assertTrue(AtomicFiles.write(file, text));
+            if (file.getName().equals("shortcuts.json")) throw new Killed();
+            return true;
+        };
+        try {
+            BackupImport.apply(dir, prefs, root, groups);
+            Assert.fail();
+        } catch (Killed expected) {
+            Assert.assertTrue(new ImportJournal(dir).pending());
+        } finally { BackupImport.writer = AtomicFiles::write; }
+        new ImportJournal(dir).recover(prefs, groups);
+        Assert.assertEquals(old, prefs.snapshot());
+        Assert.assertEquals(2, widget.values.get("theme"));
+        Assert.assertEquals("[]", new String(Files.readAllBytes(scripts.toPath()), StandardCharsets.UTF_8));
+        Assert.assertFalse(new File(dir, "shortcuts.json").exists());
+        Assert.assertFalse(new ImportJournal(dir).pending());
+        prefs.values.put("later", true);
+        new ImportJournal(dir).recover(prefs, groups);
+        Assert.assertEquals(true, prefs.values.get("later"));
+    }
+
+    @Test public void versionMustBeAnInteger() throws Exception {
+        JSONObject root = new JSONObject().put("format", BackupCodec.FORMAT).put("settings", new JSONObject());
+        Assert.assertFalse(BackupCodec.valid(root.put("version", "1")));
+        Assert.assertFalse(BackupCodec.valid(root.put("version", 1.9)));
+    }
+
     @Test
     public void failedImportLeavesThePreviousFilesAndSettings() throws Exception {
         File dir = Files.createTempDirectory("gva-backup").toFile();

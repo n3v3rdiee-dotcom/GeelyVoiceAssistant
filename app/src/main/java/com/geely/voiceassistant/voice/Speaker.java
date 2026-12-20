@@ -70,7 +70,8 @@ public final class Speaker {
         });
         applyAudioChannel(current);
         android.os.Bundle params = new android.os.Bundle();
-        params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, new SettingsStore(app).speechVolume() / 100f);
+        SettingsStore settings = new SettingsStore(app);
+        params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, settings.speechVolume() * settings.soundGain() / 10000f);
         if (cancelled.getAsBoolean()
                 || current.speak(text, TextToSpeech.QUEUE_FLUSH, params, id) != TextToSpeech.SUCCESS) {
             Log.i(TAG, "reply not spoken: speech request was rejected");

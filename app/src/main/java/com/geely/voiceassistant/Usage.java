@@ -5,7 +5,6 @@ import android.content.SharedPreferences;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
-import com.geely.voiceassistant.widget.VoiceWidgetProvider;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -14,20 +13,15 @@ import org.json.JSONObject;
 final class Usage {
     private final SharedPreferences prefs;
     private final Handler main = new Handler(Looper.getMainLooper());
-    private final Context app;
     private long start, ready;
     private int generation;
     private static volatile int revision;
-    // Only accessed by the main-thread queue, in the same order as the session events.
-    private String pendingReply;
-    private int replyRevision;
 
     Usage(Context context) {
-        app = context.getApplicationContext();
-        prefs = app.getSharedPreferences("private_usage", Context.MODE_PRIVATE);
+        prefs = context.getApplicationContext().getSharedPreferences("private_usage", Context.MODE_PRIVATE);
     }
 
-    boolean enabled(String key) { return prefs.getBoolean(key, false); }
+    boolean enabled(String key) { return prefs.getBoolean(key, "widgetReply".equals(key)); }
     void enable(String key, boolean enabled) {
         revision++;
         prefs.edit().putBoolean(key, enabled).apply();
@@ -74,7 +68,7 @@ final class Usage {
                 JSONObject stats = counters();
                 stats.put("starts", stats.optLong("starts") + 1);
                 stats.put("startMs", stats.optLong("startMs") + elapsed);
-                if (wake) stats.put("wake", stats.optLong("wake") + 1);
+                if (wake) UsageData.activation(stats, elapsed);
                 prefs.edit().putString("stats", stats.toString()).apply();
             } catch (JSONException ignored) { }
         });
@@ -102,18 +96,7 @@ final class Usage {
                     JSONObject item = UsageData.entry(time, text, reply, result, listen, route);
                     prefs.edit().putString("history", UsageData.prepend(history(), item).toString()).apply();
                 }
-                if (enabled("widgetReply") && (result == UsageData.Result.OK || result == UsageData.Result.FAILED)) {
-                    pendingReply = UsageData.clip(reply);
-                    replyRevision = token;
-                }
             } catch (JSONException ignored) { }
         });
-    }
-
-    void publishReply() {
-        if (pendingReply != null && replyRevision == revision && enabled("widgetReply")) {
-            VoiceWidgetProvider.showReply(app, pendingReply);
-        }
-        pendingReply = null;
     }
 }

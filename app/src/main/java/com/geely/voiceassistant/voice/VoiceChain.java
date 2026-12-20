@@ -161,6 +161,8 @@ public final class VoiceChain {
         liveDumpText = text == null ? "" : text;
     }
 
+    public static synchronized int currentRms() { return rms; }
+
     public static synchronized Snapshot snapshot() {
         return new Snapshot(
                 workerAlive,

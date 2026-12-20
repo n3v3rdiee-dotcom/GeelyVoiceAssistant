@@ -8,6 +8,7 @@ import android.util.Log;
 import com.geely.voiceassistant.BuildConfig;
 import com.geely.voiceassistant.SpeechLog;
 import com.geely.voiceassistant.car.CarAdapter;
+import com.geely.voiceassistant.car.CarCatalog;
 import com.geely.voiceassistant.store.SettingsStore;
 import com.geely.voiceassistant.store.UserLibrary;
 import com.geely.voiceassistant.voice.PhraseSplit;
@@ -22,6 +23,7 @@ public final class CommandRouter {
     private static final String TAG = "GvaRouter";
 
     private final SettingsStore settings;
+    private final UserLibrary library;
     private final BooleanSupplier cancelled;
     private final Map<String, CommandModule> modules = new LinkedHashMap<String, CommandModule>();
     private final ScriptsModule scripts;
@@ -35,6 +37,7 @@ public final class CommandRouter {
             BooleanSupplier cancelled, SessionAudio sound) {
         this.cancelled = cancelled;
         this.settings = settings;
+        this.library = library;
         scripts = new ScriptsModule(context, library);
         shortcuts = new ShortcutsModule(context, library);
         modules.put("screen", new ScreenModule(context, settings));
@@ -75,6 +78,7 @@ public final class CommandRouter {
             }
         }
         if (settings.moduleEnabled("shortcuts")) phrases.addAll(shortcuts.aliases());
+        phrases.addAll(CommandAliases.read(settings).keySet());
         return phrases;
     }
 
@@ -107,9 +111,101 @@ public final class CommandRouter {
                 return alias;
             }
         }
+        // A user synonym is an exact, one-hop fallback. Existing commands always win.
+        if (!nested && !cancelled() && settings.raw().contains(CommandAliases.KEY)) {
+            String target = CommandAliases.read(settings).get(PhraseSplit.normalize(phrase));
+            if (target != null) {
+                String id = builtIn(target);
+                if (CommandAliases.allowedTarget(id)) {
+                    CommandResult result = dispatch(modules.get(id), target);
+                    if (result.handled) return result;
+                    if (!settings.moduleEnabled(id)) return CommandResult.fail("Модуль выключен");
+                }
+            }
+        }
         Diagnostics.record(Event.NO_MATCH);
         Log.i(TAG, "no module for phrase");
         return CommandResult.fail("Команда не распознана");
+    }
+
+    // Read-only classification. Never call handle(), route() or execute() from a preview.
+    private boolean listed(String id, String text) {
+        for (String entry : modules.get(id).vocabulary()) {
+            if (text.equals(PhraseSplit.normalize(entry))) return true;
+        }
+        return false;
+    }
+
+    private String builtIn(String text) {
+        if (ScreenModule.match(text) != ScreenModule.Screen.NONE
+                || ScreenModule.clock(text, java.time.LocalDateTime.now()) != null) return "screen";
+        if (CarCatalog.match(text, settings) != null) return "car";
+        if (text.startsWith("позвони ") || text.startsWith("набери ")
+                || text.equals("открой контакты") || text.equals("покажи контакты")) return "calls";
+        if (text.startsWith("найди ") || text.startsWith("поищи ") || text.equals("открой браузер")
+                || text.equals("какая погода") || text.equals("покажи погоду")) return "browser";
+        for (UserLibrary.Bookmark item : library.bookmarks()) {
+            if (PhraseSplit.containsPhrase(text, item.phrase)) return "browser";
+        }
+        if (listed("player", text) || text.equals("назад трек") || MediaLevel.parse(text) != null) return "player";
+        if (listed("navigation", text)) return "navigation";
+        if (listed("yandex", text)) return "yandex";
+        return null;
+    }
+
+    private String owner(String text) {
+        if (listed("scripts", text)) return "scripts";
+        if (listed("shortcuts", text)) return "shortcuts";
+        String id = builtIn(text);
+        if (id != null && (settings.moduleEnabled(id) || listed(id, text))) return id;
+        if (shortcuts.aliases().contains(text)) return "shortcuts";
+        return null;
+    }
+
+    public String aliasError(String name, String target) {
+        if (!CommandAliases.single(name) || !CommandAliases.single(target) || name.equals(target))
+            return "Введите две разные одиночные фразы без связок и отрицаний.";
+        if (owner(name) != null || name.equals(PhraseSplit.normalize(settings.wakePhrase())))
+            return "Эта фраза уже используется.";
+        String id = builtIn(target);
+        if (!CommandAliases.allowedTarget(id) || !id.equals(owner(target)) || !settings.moduleEnabled(id))
+            return "Выберите команду включённого модуля из справочника. Звонки, скрипты и ярлыки не поддерживаются.";
+        if (blockedCar(id, target)) return "Функция недоступна для выбранной модели или отключена.";
+        return null;
+    }
+
+    private boolean blockedCar(String id, String text) {
+        if (!"car".equals(id)) return false;
+        CarCatalog.Action action = CarCatalog.match(text, settings);
+        CarModule car = (CarModule) modules.get(id);
+        if (action == null || car.blocked(action)) return true;
+        if (action.then != null) for (CarCatalog.Action step : action.then) if (car.blocked(step)) return true;
+        return false;
+    }
+
+    public String preview(String input) {
+        if (com.geely.voiceassistant.voice.StopListen.matches(input)) return "Отмена прослушивания";
+        List<String> lines = new ArrayList<>();
+        for (String text : PhraseSplit.split(input)) {
+            String id = owner(text);
+            String target = text;
+            if (id == null) {
+                target = CommandAliases.read(settings).get(text);
+                if (target == null || !CommandAliases.allowedTarget(id = builtIn(target))) {
+                    lines.add("Не распознано — " + text);
+                    continue;
+                }
+            }
+            String detail = modules.get(id).title() + " · " + target;
+            if (!settings.moduleEnabled(id)) detail += " (модуль выключен)";
+            else if (blockedCar(id, target)) detail += " (недоступно)";
+            else if ("car".equals(id)) {
+                CarCatalog.Action action = CarCatalog.match(target, settings);
+                if (action.success != null && !action.success.isEmpty()) detail += " → " + action.success;
+            }
+            lines.add(detail);
+        }
+        return lines.isEmpty() ? "Введите команду" : String.join("\n", lines);
     }
 
     public String executeChain(String utterance) {
@@ -117,6 +213,16 @@ public final class CommandRouter {
     }
 
     public ChainOutcome execute(String utterance) {
+        CarModule car = (CarModule) modules.get("car");
+        car.beginTurn(utterance);
+        try {
+            return executeTurn(utterance);
+        } finally {
+            car.endTurn();
+        }
+    }
+
+    private ChainOutcome executeTurn(String utterance) {
         List<String> commands = PhraseSplit.split(utterance);
         if (commands.isEmpty()) {
             return new ChainOutcome("Ничего не услышал", false, false);

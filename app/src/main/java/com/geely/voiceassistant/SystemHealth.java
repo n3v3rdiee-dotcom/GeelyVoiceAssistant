@@ -15,7 +15,7 @@ final class SystemHealth {
     private static final ExecutorService CHECKS = Executors.newSingleThreadExecutor();
     private static final ExecutorService AUDIO = Executors.newSingleThreadExecutor();
     static volatile CarAdapter activeCar;
-    static String wakeReport = "После включения экрана проверок ещё не было";
+    static volatile String wakeReport = "После включения экрана проверок ещё не было";
 
     static void afterWake(Context context) {
         Context app = context.getApplicationContext();
@@ -25,6 +25,12 @@ final class SystemHealth {
                     + "\nМикрофон — " + (state.recording ? "запись" : "нет записи")
                     + " · Распознавание — " + (state.engineReady ? "готово" : "не готово")
                     + " · ECarX — " + carLabel(car);
+            Usage usage = new Usage(app);
+            if (usage.enabled("wakeHistory")) {
+                var prefs = app.getSharedPreferences("private_usage", Context.MODE_PRIVATE);
+                var reports = UsageData.prepend(UsageData.list(prefs.getString("checks", "[]")), wakeReport, 10);
+                prefs.edit().putString("checks", reports.toString()).apply();
+            }
             android.util.Log.i("GvaHealth", wakeReport);
         });
     }
@@ -39,33 +45,57 @@ final class SystemHealth {
         main.postDelayed(timeout, 4000);
         AUDIO.execute(() -> {
             if (done.get()) return;
-            StringBuilder report = new StringBuilder("Аудиосистема");
-            try {
-                android.media.AudioManager audio = app.getSystemService(android.media.AudioManager.class);
-                int stream = android.media.AudioManager.STREAM_MUSIC;
-                report.append("\nМузыка — ").append(audio.getStreamVolume(stream)).append("/")
-                        .append(audio.getStreamMaxVolume(stream));
-                CarAdapter car = activeCar;
-                report.append("\nOneOS — ").append(car == null ? "служба помощника выключена" : car.audioSource());
-                report.append("\nПоследний запрос аудиофокуса — ")
-                        .append(com.geely.voiceassistant.voice.SessionAudio.lastFocus());
-                report.append("\nМедиасессии — ");
-                if (!NotificationAccess.enabled(app)) report.append("нет доступа к уведомлениям");
-                else {
-                    android.media.session.MediaSessionManager sessions =
-                            app.getSystemService(android.media.session.MediaSessionManager.class);
-                    var controllers = sessions.getActiveSessions(new android.content.ComponentName(app, MediaListenerService.class));
-                    report.append(controllers.size());
-                    for (var controller : controllers) report.append("\n").append(controller.getPackageName());
-                }
-            } catch (RuntimeException unavailable) {
-                report.append(" · данные недоступны");
-            }
+            String report = audioReport(app, false);
             main.post(() -> {
                 main.removeCallbacks(timeout);
-                if (done.compareAndSet(false, true)) callback.accept(report.toString());
+                if (done.compareAndSet(false, true)) callback.accept(report);
             });
         });
+    }
+
+    private static String audioReport(Context app, boolean export) {
+        StringBuilder report = new StringBuilder("Аудиосистема");
+        try {
+            android.media.AudioManager audio = app.getSystemService(android.media.AudioManager.class);
+            int stream = android.media.AudioManager.STREAM_MUSIC;
+            report.append("\nМузыка — ").append(audio.getStreamVolume(stream)).append("/")
+                    .append(audio.getStreamMaxVolume(stream));
+            CarAdapter car = activeCar;
+            report.append("\nOneOS — ").append(car == null ? "служба помощника выключена" : car.audioSource());
+            report.append("\nПоследний запрос аудиофокуса — ")
+                    .append(com.geely.voiceassistant.voice.SessionAudio.lastFocus());
+            report.append("\nМедиасессии — ");
+            if (!NotificationAccess.enabled(app)) report.append("нет доступа к уведомлениям");
+            else {
+                android.media.session.MediaSessionManager sessions =
+                        app.getSystemService(android.media.session.MediaSessionManager.class);
+                var controllers = sessions.getActiveSessions(new android.content.ComponentName(app, MediaListenerService.class));
+                report.append(controllers.size());
+                if (!export) for (var controller : controllers) report.append("\n").append(controller.getPackageName());
+            }
+        } catch (RuntimeException unavailable) {
+            report.append(" · данные недоступны");
+        }
+        SettingsStore settings = new SettingsStore(app);
+        report.append("\nCarPlay — ").append(com.geely.voiceassistant.command.ScreenModule.availability(app, settings, true));
+        report.append("\nAndroid Auto — ").append(com.geely.voiceassistant.command.ScreenModule.availability(app, settings, false));
+        if (!export) report.append("\nНаличие приложения не подтверждает подключение телефона.");
+        if (com.geely.voiceassistant.voice.SessionAudio.interrupted(app))
+            report.append("\nПроверьте громкость после прерванного прослушивания.");
+        return report.toString();
+    }
+
+    // Only used by the report writer. A stalled OneOS binder must not block export.
+    static String exportAudio(Context context) {
+        var task = AUDIO.submit(() -> audioReport(context, true));
+        try {
+            return task.get(3, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (InterruptedException error) {
+            Thread.currentThread().interrupt();
+        } catch (java.util.concurrent.TimeoutException | java.util.concurrent.ExecutionException unavailable) {
+            task.cancel(false);
+        }
+        return "Аудиосистема не ответила";
     }
 
     enum Car { CHECKING, DISABLED, READY, UNAVAILABLE, TIMEOUT }

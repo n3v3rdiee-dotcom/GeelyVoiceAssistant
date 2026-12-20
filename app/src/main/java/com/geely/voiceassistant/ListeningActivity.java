@@ -37,6 +37,8 @@ public final class ListeningActivity extends Activity {
     };
     private boolean receiverRegistered;
     private android.animation.ObjectAnimator pulse;
+    private View level;
+    private long nextLevel;
     private final Runnable watchSession = new Runnable() {
         @Override
         public void run() {
@@ -46,6 +48,12 @@ public final class ListeningActivity extends Activity {
             if (!AssistantService.sessionLive()) {
                 closeIsland();
                 return;
+            }
+            getWindow().getDecorView().setAlpha(CommandPopup.visible() ? 0f : 1f);
+            if (level != null && android.os.SystemClock.elapsedRealtime() >= nextLevel) {
+                nextLevel = android.os.SystemClock.elapsedRealtime() + 100;
+                int rms = com.geely.voiceassistant.voice.VoiceChain.currentRms();
+                level.setScaleY(0.35f + Math.min(1.6f, (float) Math.sqrt(rms / 1000f)));
             }
             getWindow().getDecorView().postDelayed(this, 40);
         }
@@ -151,17 +159,8 @@ public final class ListeningActivity extends Activity {
         LinearLayout pill = new LinearLayout(this);
         pill.setOrientation(LinearLayout.HORIZONTAL);
         pill.setGravity(Gravity.CENTER_VERTICAL);
-        GradientDrawable background = new GradientDrawable();
         android.content.SharedPreferences prefs = settings.raw();
-        int color = switch (prefs.getInt("cloud_color", 0)) {
-            case 1 -> 0xFF153958;
-            case 2 -> 0xFF10493F;
-            default -> 0xFF262626;
-        };
-        int opacity = settings.cloudOpacity();
-        background.setColor((color & 0xFFFFFF) | ((opacity * 255 / 100) << 24));
-        background.setCornerRadius(scaledDp(prefs.getBoolean("cloud_square", false) ? 6 : 22, scale));
-        pill.setBackground(background);
+        pill.setBackground(CommandPopup.background(this, settings, scale));
         int padH = scaledDp(14, scale);
         int padV = scaledDp(10, scale);
         pill.setPadding(padH, padV, padH, padV);
@@ -174,7 +173,11 @@ public final class ListeningActivity extends Activity {
         int size = scaledDp(12, scale);
         LinearLayout.LayoutParams dotParams = new LinearLayout.LayoutParams(size, size);
         dotParams.setMarginEnd(scaledDp(8, scale));
-        if (prefs.getBoolean("cloud_animate", false) && android.animation.ValueAnimator.areAnimatorsEnabled()) {
+        if (prefs.getBoolean("cloud_level", false) && android.animation.ValueAnimator.areAnimatorsEnabled()) {
+            level = dot;
+            dotParams.width = scaledDp(6, scale);
+            pill.addView(dot, dotParams);
+        } else if (prefs.getBoolean("cloud_animate", false) && android.animation.ValueAnimator.areAnimatorsEnabled()) {
             android.widget.ImageView mic = new android.widget.ImageView(this);
             mic.setImageResource(R.drawable.voice_widget_mic);
             mic.setColorFilter(0xFF69F0AE);
@@ -203,7 +206,9 @@ public final class ListeningActivity extends Activity {
                 != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             return;
         }
-        AssistantService.startIfAllowed(this, AssistantService.ACTION_LISTEN);
+        if (ExternalListen.INSTANCE.accept(android.os.SystemClock.elapsedRealtime())) {
+            AssistantService.startIfAllowed(this, AssistantService.ACTION_LISTEN);
+        }
     }
 
     @SuppressLint("UnspecifiedRegisterReceiverFlag")

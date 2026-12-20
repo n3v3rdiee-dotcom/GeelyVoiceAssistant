@@ -10,6 +10,7 @@ public final class ListenReceiver extends BroadcastReceiver {
         if (intent == null || !Actions.LISTEN.equals(intent.getAction())) {
             return;
         }
+        if (!ExternalListen.INSTANCE.accept(android.os.SystemClock.elapsedRealtime())) return;
         if (!AssistantService.startIfAllowed(context, AssistantService.ACTION_LISTEN)) {
             BootReceiver.prompt(context);
         }

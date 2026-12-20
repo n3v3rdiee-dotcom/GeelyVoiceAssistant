@@ -210,12 +210,24 @@ public final class CarCatalog {
             "(?:(?:(?:включи|выключи|отключи) )?сервис(?:ный режим)? |верни |опусти |подними )"
                 + "(?:задней |задние |задний |передние )?(?:щетки|щеток|щетку|дворники|дворников|дворник)");
 
-    private static boolean ambiguous(String text) {
-        boolean action = false;
+    /** Check the whole utterance before splitting, so a later cancellation is not lost. */
+    public static boolean uncertain(String text) {
         for (String word : text.split(" ")) {
             switch (word) {
                 case "не": case "нет": case "нельзя": case "отмена": case "перестань":
-                case "запрещаю": case "отмени": return true;
+                case "запрещаю": case "отмени": case "или": case "либо": case "ли":
+                case "как": case "зачем": case "почему": case "если": case "передумал":
+                case "передумала": return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean ambiguous(String text) {
+        if (uncertain(text)) return true;
+        boolean action = false;
+        for (String word : text.split(" ")) {
+            switch (word) {
                 case "включи": case "выключи": case "отключи": case "открой": case "закрой":
                 case "включить": case "выключить": case "отключить": case "открыть": case "закрыть":
                     if (action) return true;

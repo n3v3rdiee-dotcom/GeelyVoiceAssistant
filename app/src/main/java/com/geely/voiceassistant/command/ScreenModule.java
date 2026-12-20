@@ -7,7 +7,7 @@ import com.geely.voiceassistant.voice.PhraseSplit;
 import java.util.Arrays;
 import java.util.List;
 
-final class ScreenModule implements CommandModule {
+public final class ScreenModule implements CommandModule {
     enum Screen { HOME, CARPLAY, ANDROID_AUTO, NONE }
 
     private final Context context;
@@ -67,12 +67,30 @@ final class ScreenModule implements CommandModule {
         return CommandResult.fail("Выберите " + name + " в настройках приложений по умолчанию");
     }
 
-    private boolean openProjection(boolean apple) {
-        String[] packages = apple ? new String[]{"com.autolink.carplay", "com.autolink.carplay.app"}
+    private static String[] packages(boolean apple) {
+        return apple ? new String[]{"com.autolink.carplay", "com.autolink.carplay.app"}
                 : new String[]{"com.geely.headunitrevived", "com.andrerinas.headunitrevived.geely",
                     "com.andrerinas.headunitrevived", "com.andrerinas.openheadunit", "com.autolink.androidauto",
                     "com.autolink.androidauto.app", "com.google.android.projection.gearhead"};
-        for (String pkg : packages) {
+    }
+
+    public static String availability(Context context, SettingsStore settings, boolean apple) {
+        String preferred = settings.defaultApp(apple ? "carplay" : "androidauto");
+        try {
+            if (preferred != null && !preferred.isEmpty()
+                    && context.getPackageManager().getLaunchIntentForPackage(preferred) != null)
+                return "выбрано приложение";
+            for (String pkg : packages(apple)) {
+                try {
+                    if (context.getPackageManager().getApplicationInfo(pkg, 0).enabled) return "приложение доступно";
+                } catch (android.content.pm.PackageManager.NameNotFoundException ignored) { }
+            }
+        } catch (RuntimeException unavailable) { return "не удалось проверить"; }
+        return "приложение не найдено";
+    }
+
+    private boolean openProjection(boolean apple) {
+        for (String pkg : packages(apple)) {
             if (apple) {
                 try {
                     context.getPackageManager().getApplicationInfo(pkg, 0);

@@ -44,6 +44,7 @@ def main():
                         help="Inject 35 s of digital zeros before testing speech and check capture recovery")
     parser.add_argument("--idle-seconds", type=int, default=0,
                         help="Leave the assistant running before the first wake phrase")
+    parser.add_argument("--projection", choices=["com.autolink.carplay", "com.andrerinas.headunitrevived"])
     args = parser.parse_args()
     if args.idle_seconds < 0:
         parser.error("--idle-seconds must be non-negative")
@@ -116,7 +117,10 @@ def main():
             current = logs(since)
             if "session end" in current and "other audio restored" in current:
                 break
-        for marker in ("session start source=wake", "reply notification", "session end",
+        destinations = re.findall(r"GvaVoice: reply (cloud|widget|notification): ", current)
+        if len(destinations) != 1 or (args.projection and destinations != ["cloud"]):
+            raise SystemExit(f"Unexpected reply destinations: {destinations}")
+        for marker in ("session start source=wake", "session end",
                        "other audio restored"):
             if current.count(marker) != 1:
                 signal = signal_count(current)
@@ -129,6 +133,16 @@ def main():
                 raise SystemExit(f"{args.avd} did not recognize {expected}")
         if run("shell", "pidof", PACKAGE) != pid:
             raise SystemExit("Assistant restarted during test")
+        if args.projection:
+            windows = run("shell", "dumpsys", "activity", "activities")
+            if not any("mResumedActivity" in line and args.projection + "/" in line for line in windows.splitlines()):
+                raise SystemExit("Projection no longer foreground after the command")
+            if expected == "какая температура":
+                reply = "В салоне"
+            else:
+                reply = "Кондиционер выключен" if expected.startswith("выключи") else "Кондиционер включён"
+            if "reply cloud: " + reply not in current:
+                raise SystemExit("Unexpected ECarX reply")
         print(args.avd, names, "PASS")
 
 

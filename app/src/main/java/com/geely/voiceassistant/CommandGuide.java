@@ -65,6 +65,8 @@ final class CommandGuide {
             for (String phrase : ((com.geely.voiceassistant.command.ShortcutsModule)
                     router.module("shortcuts")).aliases()) guide.add("Названия приложений", phrase);
         }
+        for (String alias : com.geely.voiceassistant.command.CommandAliases.read(settings).keySet())
+            guide.add("Мои синонимы", alias);
         return guide;
     }
 
@@ -88,6 +90,26 @@ final class CommandGuide {
             normalized.computeIfAbsent(category, PhraseSplit::normalize);
             normalized.computeIfAbsent(value, PhraseSplit::normalize);
         }
+    }
+
+    String suggestion(String text) {
+        String input = PhraseSplit.normalize(text);
+        if (input.length() < 4 || input.length() > 100 || PhraseSplit.containsNormalizedPhrase(input, "не")) return "";
+        int best = Math.min(5, input.length() / 3);
+        String candidate = "";
+        for (Set<String> phrases : groups.values()) {
+            for (String phrase : phrases) {
+                String key = normalized.get(phrase);
+                if (phrase.contains("[") || Math.abs(input.length() - key.length()) > best) continue;
+                int distance = com.geely.voiceassistant.voice.PhraseCorrect.distance(input, key);
+                if (distance == 0) return "";
+                if (distance <= best) {
+                    candidate = phrase;
+                    best = distance - 1;
+                }
+            }
+        }
+        return candidate;
     }
 
     Map<String, Set<String>> search(String query) {

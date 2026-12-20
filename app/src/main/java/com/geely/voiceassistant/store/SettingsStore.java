@@ -167,26 +167,71 @@ public final class SettingsStore {
         prefs.edit().putString("other_audio_mode", mode).apply();
     }
 
-    public int cueTone() { return clamp(prefs.getInt("cue_tone", 0), 0, 2); }
+    public int responseSeconds() { return clamp(prefs.getInt("response_seconds", 0), 0, 8); }
+    public boolean colorResults() { return prefs.getBoolean("color_results", false); }
+    public int soundGain() {
+        return gain(prefs.getInt("sound_profile", 0), prefs.getInt("custom_gain", 100),
+                prefs.getBoolean("night_enabled", false), java.time.LocalTime.now().getHour(),
+                prefs.getInt("night_start", 22), prefs.getInt("night_end", 7),
+                prefs.getInt("night_gain", 50));
+    }
+
+    static int gain(int profile, int custom, boolean schedule, int hour, int from, int to, int nightGain) {
+        int day = switch (profile) {
+            case 1 -> 50;
+            case 2 -> 0;
+            case 3 -> clamp(custom, 1, 100);
+            default -> 100;
+        };
+        boolean night = from < to ? hour >= from && hour < to : from != to && (hour >= from || hour < to);
+        return schedule && night && day > 0 ? Math.max(1, day * clamp(nightGain, 1, 100) / 100) : day;
+    }
+
+    public static final int CUE_COUNT = 6;
+
+    public enum Cue {
+        START("earcons_enabled", "cue_tone", "cue_volume", 2),
+        SUCCESS("success_enabled", "success_tone", "success_volume", 4),
+        FAILURE("failure_enabled", "failure_tone", "failure_volume", 3);
+
+        final String enabledKey, toneKey, volumeKey;
+        final int defaultTone;
+
+        Cue(String enabledKey, String toneKey, String volumeKey, int defaultTone) {
+            this.enabledKey = enabledKey;
+            this.toneKey = toneKey;
+            this.volumeKey = volumeKey;
+            this.defaultTone = defaultTone;
+        }
+    }
+
+    public int cueTone(Cue cue) {
+        return clamp(prefs.getInt(cue.toneKey, cue.defaultTone), 0, CUE_COUNT - 1);
+    }
+
+    public void setCueTone(Cue cue, int tone) {
+        prefs.edit().putInt(cue.toneKey, clamp(tone, 0, CUE_COUNT - 1)).apply();
+    }
+
+    public int cueVolume(Cue cue) {
+        return clamp(prefs.getInt(cue.volumeKey, 25), 1, 100);
+    }
+
+    public void setCueVolume(Cue cue, int value) {
+        prefs.edit().putInt(cue.volumeKey, clamp(value, 1, 100)).apply();
+    }
+
+    public boolean cueEnabled(Cue cue) {
+        return prefs.getBoolean(cue.enabledKey, cue == Cue.START);
+    }
+
+    public void setCueEnabled(Cue cue, boolean enabled) {
+        prefs.edit().putBoolean(cue.enabledKey, enabled).apply();
+    }
+
     public int speechVolume() { return clamp(prefs.getInt("speech_volume", 100), 1, 100); }
     public int duckPercent() { return clamp(prefs.getInt("duck_percent", 67), 10, 90); }
     public int replyMode() { return clamp(prefs.getInt("reply_mode", 0), 0, 3); }
-
-    public int cueVolume() {
-        return clamp(prefs.getInt("cue_volume", 25), 1, 100);
-    }
-
-    public void setCueVolume(int value) {
-        prefs.edit().putInt("cue_volume", clamp(value, 1, 100)).apply();
-    }
-
-    public boolean earconsEnabled() {
-        return prefs.getBoolean("earcons_enabled", true);
-    }
-
-    public void setEarconsEnabled(boolean value) {
-        prefs.edit().putBoolean("earcons_enabled", value).apply();
-    }
 
     public boolean autostart() {
         return prefs.getBoolean("autostart", true);
