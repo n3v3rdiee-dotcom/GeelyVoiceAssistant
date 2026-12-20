@@ -206,7 +206,10 @@ public final class SettingsActivity extends Activity {
                 () -> openSection("service")));
         system.addView(menuRow("Приложения по умолчанию", "Браузер, плеер, навигация и звонки",
                 () -> startActivity(new Intent(this, AppDefaultsActivity.class))));
-        system.addView(menuRow("Оформление", "Графитовые экраны и карточка виджета", () -> openSection("appearance")));
+        system.addView(menuRow("Оформление", "Текст, цвет и облако прослушивания", () -> openSection("appearance")));
+
+        system.addView(menuRow("Виджет рабочего стола", "Вид карточки и быстрая кнопка",
+                () -> startActivity(new Intent(this, com.geely.voiceassistant.widget.VoiceWidgetConfigActivity.class))));
 
         LinearLayout data = group(page, "Данные");
         data.addView(menuRow("Журнал диагностики", Diagnostics.enabled() ? "Запись включена" : "Запись выключена",
@@ -219,7 +222,9 @@ public final class SettingsActivity extends Activity {
         if (!"speech".equals(id)) {
             stopSpeechProbe();
         }
-        if ("guide".equals(id)) {
+        if ("about".equals(id)) {
+            showAbout();
+        } else if ("guide".equals(id)) {
             showGuide();
         } else if ("health".equals(id)) {
             showHealth();
@@ -245,6 +250,116 @@ public final class SettingsActivity extends Activity {
             section = null;
             showMenu();
         }
+    }
+
+    private void showAbout() {
+        LinearLayout page = page("О приложении");
+        LinearLayout app = card(page, "GeelyVoiceAssistant", "Версия " + BuildConfig.VERSION_NAME
+                + "  ·  " + BuildConfig.BUILD_TYPE + "\nПакет " + getPackageName() + "\nРаспознавание речи — sherpa-onnx. Лицензия кода — MIT.");
+        app.addView(button("Скопировать сведения об устройстве", v -> copyInfo()), top(8));
+
+        LinearLayout updates = card(page, "Обновления",
+                "Проверка выполняется по нажатию через GitHub. Установка только вручную.");
+        android.content.SharedPreferences prefs = getSharedPreferences("updates", MODE_PRIVATE);
+        ReleaseCheck.Version current = ReleaseCheck.Version.parse(BuildConfig.VERSION_NAME);
+        LinearLayout result = new LinearLayout(this);
+        result.setOrientation(LinearLayout.VERTICAL);
+        Switch previews = toggle("Учитывать бета-версии",
+                prefs.getBoolean("previews", current != null && current.preview()), checked -> {
+                    prefs.edit().putBoolean("previews", checked).apply();
+                    result.removeAllViews();
+                });
+        updates.addView(previews);
+        TextView check = button("Проверить обновления", v -> checkUpdates(v, previews, result, current));
+        check.setBackground(rounded(Appearance.accent(this), 10));
+        check.setTextColor(ON_ACCENT);
+        updates.addView(check, top(8));
+        updates.addView(result, top(8));
+        updates.addView(button("Все релизы на GitHub", v -> openLink(ReleaseCheck.PAGE)), top(8));
+    }
+
+    private void checkUpdates(View check, Switch previews, LinearLayout result, ReleaseCheck.Version current) {
+        boolean includeBeta = previews.isChecked();
+        check.setEnabled(false);
+        previews.setEnabled(false);
+        result.removeAllViews();
+        result.addView(hint("Проверяем версии на GitHub…"));
+        new Thread(() -> {
+            ReleaseCheck found = null;
+            String error = null;
+            try {
+                found = ReleaseCheck.fetch(includeBeta);
+            } catch (ReleaseCheck.RateLimited limited) {
+                error = "Достигнут лимит запросов GitHub. Повторите позже.";
+            } catch (java.net.SocketTimeoutException timeout) {
+                error = "GitHub не ответил вовремя. Повторите проверку.";
+            } catch (java.io.IOException | org.json.JSONException | RuntimeException failure) {
+                error = "Не удалось получить список версий. Проверьте интернет или откройте релизы в браузере.";
+            }
+            ReleaseCheck release = found;
+            String problem = error;
+            runOnUiThread(() -> {
+                if (isDestroyed() || isFinishing() || !"about".equals(section)) return;
+                check.setEnabled(true);
+                previews.setEnabled(true);
+                result.removeAllViews();
+                if (problem != null) {
+                    result.addView(hint(problem));
+                } else if (release == null) {
+                    result.addView(hint(includeBeta ? "Подходящих релизов с APK пока нет."
+                            : "Стабильных релизов с APK пока нет. Можно включить бета-версии."));
+                } else if (current == null) {
+                    result.addView(hint("Не удалось сравнить версии. Последняя на GitHub — " + release.tag));
+                } else {
+                    showRelease(result, release, release.version.compareTo(current));
+                }
+            });
+        }, "gva-update-check").start();
+    }
+
+    private void showRelease(LinearLayout result, ReleaseCheck release, int comparison) {
+        String message = comparison > 0 ? "Доступна версия " + release.tag
+                : comparison == 0 ? "Установлена актуальная версия " + release.tag
+                : "Установленная версия новее доступной " + release.tag;
+        result.addView(Graphite.text(this, message, 17, Appearance.accent(this), true), top(8));
+        if (comparison >= 0 && !release.notes.trim().isEmpty()) {
+            String full = release.notes.replace("**", "").replace("## ", "").trim();
+            TextView notes = hint(full);
+            result.addView(notes);
+            if (full.length() > 320) {
+                int end = full.lastIndexOf(' ', 320);
+                if (end < 160) end = Character.isHighSurrogate(full.charAt(319)) ? 319 : 320;
+                String preview = full.substring(0, end).trim() + "…";
+                notes.setText(preview);
+                result.addView(button("Показать полностью", v -> {
+                    boolean collapsed = preview.contentEquals(notes.getText());
+                    notes.setText(collapsed ? full : preview);
+                    ((TextView) v).setText(collapsed ? "Свернуть" : "Показать полностью");
+                }), top(8));
+            }
+        }
+        if (comparison > 0) {
+            if (BuildConfig.DEBUG) {
+                result.addView(hint("Установлена отладочная сборка. Подпись APK на GitHub отличается."));
+            }
+            result.addView(button("Скачать APK в браузере", v -> openLink(release.download)), top(8));
+        }
+        result.addView(button("Описание на GitHub", v -> openLink(ReleaseCheck.PAGE + "/tag/" + release.tag)), top(8));
+        result.addView(button("Скопировать ссылку на APK", v -> copyLink(release.download)), top(8));
+    }
+
+    private void openLink(String url) {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE));
+        } catch (android.content.ActivityNotFoundException | SecurityException failure) {
+            copyLink(url);
+        }
+    }
+
+    private void copyLink(String url) {
+        getSystemService(android.content.ClipboardManager.class)
+                .setPrimaryClip(android.content.ClipData.newPlainText("GeelyVoiceAssistant", url));
+        Toast.makeText(this, "Ссылка скопирована", Toast.LENGTH_SHORT).show();
     }
 
     private void showGuide() {

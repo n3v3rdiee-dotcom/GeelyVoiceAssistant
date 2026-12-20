@@ -53,6 +53,19 @@ final class VoiceWidgetTheme {
         return new VoiceWidgetTheme(0xFFF4F5F7, 0xFF1A1C22, 0xFF5C6370, 0x33000000, 92, 24);
     }
 
+    VoiceWidgetTheme styled(WidgetStyle style) {
+        VoiceWidgetTheme base = switch (style.theme) {
+            case ATLAS -> this;
+            case DARK -> new VoiceWidgetTheme(0xFF15171D, 0xFFFFFFFF, 0xFFB9C2D4, 0x24FFFFFF, 96, 24);
+            case LIGHT -> new VoiceWidgetTheme(0xFFF5F7FB, 0xFF112039, 0xFF465671, 0x22000000, 98, 24);
+            case OCEAN -> new VoiceWidgetTheme(0xFF082D43, 0xFFFFFFFF, 0xFF80E4DF, 0x4480E4DF, 96, 24);
+        };
+        return new VoiceWidgetTheme(base.surface, base.textPrimary, base.textSecondary,
+                style.opacity == 0 ? 0 : base.stroke,
+                style.opacity == WidgetStyle.AUTO ? base.opacityPercent : style.opacity,
+                style.radius == WidgetStyle.AUTO ? base.radiusDp : style.radius);
+    }
+
     int cardFill() {
         int alpha = Math.round(Math.max(0, Math.min(100, opacityPercent)) * 255f / 100f);
         return (surface & 0x00FFFFFF) | (alpha << 24);

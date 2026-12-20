@@ -6,7 +6,8 @@ import android.appwidget.AppWidgetProvider;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
-import android.content.SharedPreferences;
+import android.view.View;
+import com.geely.voiceassistant.SettingsActivity;
 import android.os.Bundle;
 import android.util.TypedValue;
 import android.widget.RemoteViews;
@@ -18,16 +19,6 @@ import com.geely.voiceassistant.store.SettingsStore;
 
 /** Atlas home card. The widget only paints state and never opens the microphone. */
 public class VoiceWidgetProvider extends AppWidgetProvider {
-    static final String PREFS = "gva_widget";
-    static final String KEY_FONT_SP = "font_sp";
-    static final String KEY_TITLE_SP = "title_sp";
-    static final int DEFAULT_TITLE_SP = 29;
-    static final int MIN_TITLE_SP = 16;
-    static final int MAX_TITLE_SP = 36;
-    static final int DEFAULT_FONT_SP = 22;
-    static final int MIN_FONT_SP = 16;
-    static final int MAX_FONT_SP = 28;
-
     @Override
     public void onUpdate(Context context, AppWidgetManager manager, int[] widgetIds) {
         refresh(context);
@@ -86,53 +77,76 @@ public class VoiceWidgetProvider extends AppWidgetProvider {
         if (ids == null) {
             return;
         }
+        if (ids.length == 0) return;
+        WidgetStyle style = WidgetPreferences.style(WidgetPreferences.load(app));
         for (int widgetId : ids) {
             try {
-                manager.updateAppWidget(widgetId, views(app, manager.getAppWidgetOptions(widgetId)));
+                Bundle options = manager.getAppWidgetOptions(widgetId);
+                manager.updateAppWidget(widgetId, views(app, options, style, VoiceWidgetTheme.resolve(app, options), false));
             } catch (RuntimeException error) {
                 android.util.Log.w("GvaWidget", "Widget update failed", error);
             }
         }
     }
 
-    static int fontSp(Context context) {
-        return clamp(prefs(context).getInt(KEY_FONT_SP, DEFAULT_FONT_SP), MIN_FONT_SP, MAX_FONT_SP);
-    }
-
-    static int titleSp(Context context) {
-        return clamp(prefs(context).getInt(KEY_TITLE_SP, DEFAULT_TITLE_SP), MIN_TITLE_SP, MAX_TITLE_SP);
-    }
-
-    static int clamp(int size, int min, int max) {
-        if (size < min) {
-            return min;
-        }
-        if (size > max) {
-            return max;
-        }
-        return size;
-    }
-
-    static SharedPreferences prefs(Context context) {
-        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-    }
-
-    private static RemoteViews views(Context context, Bundle options) {
+    static RemoteViews views(Context context, Bundle options, WidgetStyle style,
+                             VoiceWidgetTheme base, boolean preview) {
         RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.voice_widget);
-        VoiceWidgetTheme theme = VoiceWidgetTheme.resolve(context, options);
-        int width = dp(context, optionDp(options, AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 480));
-        int height = dp(context, optionDp(options, AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 88));
-        views.setImageViewBitmap(R.id.voiceWidgetBackground, theme.cardBitmap(context, width, height));
+        VoiceWidgetTheme theme = base.styled(style);
+        int width = optionDp(options, AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 480);
+        int height = optionDp(options, AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 88);
+        boolean title = style.showTitle(width, height, context.getResources().getConfiguration().fontScale);
+        int vertical = dp(context, title ? 3 : 5);
+        views.setViewPadding(R.id.voiceWidgetContent, dp(context, 14), vertical, dp(context, 16), vertical);
+        views.setImageViewBitmap(R.id.voiceWidgetBackground, theme.cardBitmap(context, dp(context, width), dp(context, height)));
         views.setTextColor(R.id.voiceWidgetTitle, theme.textSecondary);
         views.setTextColor(R.id.voiceWidgetStatus, theme.textPrimary);
-        int statusSp = fontSp(context);
-        views.setTextViewTextSize(R.id.voiceWidgetTitle, TypedValue.COMPLEX_UNIT_SP, titleSp(context));
-        views.setTextViewTextSize(R.id.voiceWidgetStatus, TypedValue.COMPLEX_UNIT_SP, statusSp);
+        views.setViewVisibility(R.id.voiceWidgetTitle, title ? View.VISIBLE : View.GONE);
+        views.setTextViewText(R.id.voiceWidgetTitle, style.title.isEmpty()
+                ? context.getString(R.string.voice_widget_title) : style.title);
+        views.setTextViewTextSize(R.id.voiceWidgetTitle, TypedValue.COMPLEX_UNIT_SP, style.titleSp);
+        views.setTextViewTextSize(R.id.voiceWidgetStatus, TypedValue.COMPLEX_UNIT_SP, style.statusSp);
         views.setTextViewText(R.id.voiceWidgetStatus, statusText(context));
         boolean enabled = new SettingsStore(context).assistantEnabled();
         boolean listening = enabled && AssistantState.snapshot().listening;
-        views.setViewVisibility(R.id.voiceWidgetMic, listening ? android.view.View.GONE : android.view.View.VISIBLE);
-        views.setViewVisibility(R.id.voiceWidgetListen, listening ? android.view.View.VISIBLE : android.view.View.GONE);
+        views.setViewVisibility(R.id.voiceWidgetMic, listening ? View.GONE : View.VISIBLE);
+        views.setViewVisibility(R.id.voiceWidgetListen, listening ? View.VISIBLE : View.GONE);
+        boolean shortcut = style.showShortcut(width);
+        views.setViewVisibility(R.id.voiceWidgetShortcut, shortcut ? View.VISIBLE : View.GONE);
+        if (shortcut) {
+            int icon;
+            String label;
+            // A previous shortcut can still be the root of a background task.
+            Intent target = new Intent(context, SettingsActivity.class)
+                    .setAction(context.getPackageName() + ".widget." + style.shortcut.name())
+                    .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            switch (style.shortcut) {
+                case GUIDE -> {
+                    icon = R.drawable.widget_guide;
+                    label = "Что я умею";
+                    target.putExtra("section", "guide");
+                }
+                case HEALTH -> {
+                    icon = R.drawable.widget_health;
+                    label = "Проверить систему";
+                    target.putExtra("section", "health");
+                }
+                case SETTINGS -> {
+                    icon = R.drawable.widget_settings;
+                    label = "Настройки";
+                }
+                default -> throw new IllegalStateException();
+            }
+            views.setImageViewResource(R.id.voiceWidgetShortcut, icon);
+            views.setInt(R.id.voiceWidgetShortcut, "setColorFilter", theme.textPrimary);
+            views.setContentDescription(R.id.voiceWidgetShortcut, label);
+            if (!preview) {
+                views.setOnClickPendingIntent(R.id.voiceWidgetShortcut, PendingIntent.getActivity(
+                        context, 100 + style.shortcut.ordinal(), target,
+                        PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
+            }
+        }
+        if (preview) return views;
         // A tap proves the card is visible even without accessibility access.
         PendingIntent click;
         if (enabled) {

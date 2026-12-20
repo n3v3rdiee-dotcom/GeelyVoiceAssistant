@@ -2,343 +2,271 @@ package com.geely.voiceassistant.widget;
 
 import android.app.Activity;
 import android.appwidget.AppWidgetManager;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.res.Configuration;
 import android.graphics.Insets;
-import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Bundle;
-import android.text.TextUtils;
-import android.util.TypedValue;
+import android.text.Editable;
+import android.text.InputFilter;
+import android.text.TextWatcher;
 import android.view.Gravity;
-import android.view.ViewGroup;
+import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.view.WindowMetrics;
-import android.widget.Button;
+import android.widget.EditText;
 import android.widget.FrameLayout;
-import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
-import com.geely.voiceassistant.AssistantState;
 import com.geely.voiceassistant.R;
-import com.geely.voiceassistant.store.SettingsStore;
 import com.geely.voiceassistant.ui.Graphite;
+import static com.geely.voiceassistant.widget.WidgetPreferences.*;
 
-/** Title and status size for the Atlas voice card, shown like the climate widget setup. */
+/** Shared widget editor. Only Save applies the draft to hosted widgets. */
 public class VoiceWidgetConfigActivity extends Activity {
     private static final int CLIMATE_DOCK_DP = 124;
     private static final int SCREEN_GAP_DP = 16;
-    private static final int ON_ACCENT = 0xFF071014;
-    /** Same default interface scale the climate setup card uses on this head unit. */
-    private static final int SETUP_SCALE_TENTHS = 15;
+    private static final int ACCENT = 0xFFA7CBF2;
+    private int widgetId;
+    private Bundle draft;
+    private Bundle options;
+    private VoiceWidgetTheme base;
+    private boolean renderPending;
+    private FrameLayout preview;
+    private LinearLayout controls;
+    private ScrollView scroll;
+    private int dp(int n) { return Graphite.dp(this, n); }
 
-    private int widgetId = AppWidgetManager.INVALID_APPWIDGET_ID;
-    private int titleSp = VoiceWidgetProvider.DEFAULT_TITLE_SP;
-    private int sizeSp = VoiceWidgetProvider.DEFAULT_FONT_SP;
-    private TextView previewTitle;
-    private TextView previewStatus;
-    private TextView titleLabel;
-    private TextView sizeLabel;
-    private SeekBar titleSeek;
-    private SeekBar sizeSeek;
-
-    @Override
-    protected void attachBaseContext(Context base) {
-        Configuration configuration = new Configuration(base.getResources().getConfiguration());
-        int densityDpi = configuration.densityDpi;
-        if (densityDpi == Configuration.DENSITY_DPI_UNDEFINED) {
-            densityDpi = base.getResources().getDisplayMetrics().densityDpi;
-        }
-        configuration.densityDpi = Math.round(densityDpi * SETUP_SCALE_TENTHS / 10f);
-        super.attachBaseContext(base.createConfigurationContext(configuration));
+    @Override protected void attachBaseContext(Context base) {
+        Configuration config = new Configuration(base.getResources().getConfiguration());
+        config.densityDpi = Math.round(base.getResources().getDisplayMetrics().densityDpi * 1.5f);
+        super.attachBaseContext(base.createConfigurationContext(config));
     }
 
-    @Override
-    protected void onCreate(Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
+    @Override protected void onCreate(Bundle state) {
+        super.onCreate(state);
         setResult(RESULT_CANCELED);
-        Intent intent = getIntent();
-        if (intent != null) {
-            widgetId = intent.getIntExtra(
-                    AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID);
-        }
-        if (widgetId == AppWidgetManager.INVALID_APPWIDGET_ID) {
+        widgetId = getIntent().getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,
+                AppWidgetManager.INVALID_APPWIDGET_ID);
+        if (widgetId == AppWidgetManager.INVALID_APPWIDGET_ID
+                && AppWidgetManager.ACTION_APPWIDGET_CONFIGURE.equals(getIntent().getAction())) {
             finish();
             return;
         }
-
-        titleSp = savedInstanceState == null ? VoiceWidgetProvider.titleSp(this)
-                : savedInstanceState.getInt(VoiceWidgetProvider.KEY_TITLE_SP,
-                        VoiceWidgetProvider.DEFAULT_TITLE_SP);
-        sizeSp = savedInstanceState == null ? VoiceWidgetProvider.fontSp(this)
-                : savedInstanceState.getInt(VoiceWidgetProvider.KEY_FONT_SP,
-                        VoiceWidgetProvider.DEFAULT_FONT_SP);
-
-        setContentView(buildContent());
-        int screenWidth = getResources().getDisplayMetrics().widthPixels;
-        getWindow().setLayout(Math.min(screenWidth - Graphite.dp(this, 32), Graphite.dp(this, 620)),
-                ViewGroup.LayoutParams.WRAP_CONTENT);
+        AppWidgetManager manager = AppWidgetManager.getInstance(this);
+        int[] ids = manager.getAppWidgetIds(new ComponentName(this, VoiceWidgetProvider.class));
+        int sample = widgetId == AppWidgetManager.INVALID_APPWIDGET_ID && ids.length > 0 ? ids[0] : widgetId;
+        options = sample == AppWidgetManager.INVALID_APPWIDGET_ID ? new Bundle() : manager.getAppWidgetOptions(sample);
+        base = VoiceWidgetTheme.resolve(getApplicationContext(), options);
+        draft = state == null ? load(this) : state.getBundle("draft");
+        if (draft == null) draft = load(this);
+        build();
+        getWindow().setLayout(Math.min(getResources().getDisplayMetrics().widthPixels - dp(32), dp(620)),
+                Math.min(maxDialogHeight(), dp(830)));
         WindowManager.LayoutParams attributes = getWindow().getAttributes();
         attributes.gravity = Gravity.CENTER;
         attributes.y = -dockHeight() / 2;
         getWindow().setAttributes(attributes);
-        showSizes();
     }
 
-    @Override
-    protected void onSaveInstanceState(Bundle state) {
+    @Override protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
-        state.putInt(VoiceWidgetProvider.KEY_TITLE_SP, titleSp);
-        state.putInt(VoiceWidgetProvider.KEY_FONT_SP, sizeSp);
+        state.putBundle("draft", draft);
     }
 
-    private ScrollView buildContent() {
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(Graphite.dp(this, 24), Graphite.dp(this, 18),
-                Graphite.dp(this, 24), Graphite.dp(this, 22));
-
-        LinearLayout header = new LinearLayout(this);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        TextView heading = Graphite.text(this, "Настройка голосового виджета", 20, Graphite.TEXT, true);
-        header.addView(heading, new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView close = Graphite.text(this, "✕", 22, Graphite.MUTED, false);
-        close.setGravity(Gravity.CENTER);
-        close.setMinWidth(Graphite.dp(this, 48));
-        close.setMinHeight(Graphite.dp(this, 48));
-        close.setContentDescription("Отмена");
-        close.setOnClickListener(v -> finish());
-        header.addView(close);
-        card.addView(header, fullWrap(0));
-
-        VoiceWidgetTheme theme = VoiceWidgetTheme.resolve(this, null);
-        FrameLayout previewHost = new FrameLayout(this);
-        previewHost.setBackground(rounded(Graphite.BG, 8));
-        previewHost.setPadding(Graphite.dp(this, 8), Graphite.dp(this, 10),
-                Graphite.dp(this, 8), Graphite.dp(this, 10));
-        LinearLayout previewCard = new LinearLayout(this);
-        previewCard.setOrientation(LinearLayout.HORIZONTAL);
-        previewCard.setGravity(Gravity.CENTER_VERTICAL);
-        GradientDrawable previewBackground = new GradientDrawable();
-        previewBackground.setColor(theme.cardFill());
-        previewBackground.setCornerRadius(widgetPx(theme.radiusDp));
-        previewCard.setBackground(previewBackground);
-        previewCard.setPadding(widgetPx(14), widgetPx(12), widgetPx(16), widgetPx(12));
-        ImageView mic = new ImageView(this);
-        mic.setImageResource(R.drawable.voice_widget_mic);
-        mic.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        mic.setContentDescription(getString(R.string.voice_widget_title));
-        int micSize = widgetPx(36);
-        LinearLayout.LayoutParams micParams = new LinearLayout.LayoutParams(micSize, micSize);
-        micParams.rightMargin = widgetPx(12);
-        previewCard.addView(mic, micParams);
-        LinearLayout lines = new LinearLayout(this);
-        lines.setOrientation(LinearLayout.VERTICAL);
-        previewTitle = Graphite.text(this, getString(R.string.voice_widget_title),
-                titleSp, theme.textSecondary, true);
-        previewTitle.setMaxLines(1);
-        previewTitle.setEllipsize(TextUtils.TruncateAt.END);
-        SettingsStore settings = new SettingsStore(this);
-        previewStatus = Graphite.text(this,
-                settings.assistantEnabled()
-                        ? AssistantState.snapshot().widgetLine(settings.wakeEnabled(), settings.wakePhrase())
-                        : "Помощник недоступен",
-                sizeSp, theme.textPrimary, true);
-        previewStatus.setMaxLines(1);
-        previewStatus.setEllipsize(TextUtils.TruncateAt.END);
-        previewStatus.setPadding(0, widgetPx(2), 0, 0);
-        lines.addView(previewTitle);
-        lines.addView(previewStatus);
-        previewCard.addView(lines, new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        previewHost.addView(previewCard, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        card.addView(previewHost, fullWrap(4));
-
-        TextView caption = Graphite.text(this, "Предпросмотр · карточка помощника", 12, Graphite.MUTED, false);
-        caption.setGravity(Gravity.CENTER);
-        card.addView(caption, fullWrap(6));
-
-        card.addView(sectionTitle("Размер заголовка"), fullWrap(16));
-        card.addView(sizeBlock(true), fullWrap(8));
-        card.addView(sectionTitle(getString(R.string.voice_widget_font_title)), fullWrap(16));
-        card.addView(sizeBlock(false), fullWrap(8));
-
-        Button save = confirmButton(getString(R.string.voice_widget_font_save));
-        save.setOnClickListener(v -> save());
-        card.addView(save, fullWrap(20));
-        Button cancel = secondaryButton("Отмена");
-        cancel.setOnClickListener(v -> finish());
-        card.addView(cancel, fullWrap(10));
-
-        ScrollView scroll = new ScrollView(this) {
-            @Override
-            protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-                int maxHeight = maxDialogHeight();
-                if (MeasureSpec.getMode(heightMeasureSpec) != MeasureSpec.UNSPECIFIED) {
-                    maxHeight = Math.min(maxHeight, MeasureSpec.getSize(heightMeasureSpec));
-                }
-                super.onMeasure(widthMeasureSpec,
-                        MeasureSpec.makeMeasureSpec(maxHeight, MeasureSpec.AT_MOST));
+    private void build() {
+        LinearLayout card = column();
+        card.setBackground(rounded(Graphite.CARD, 18));
+        card.setPadding(dp(20), dp(14), dp(20), dp(14));
+        card.addView(Graphite.text(this, "Виджет рабочего стола", 21, Graphite.TEXT, true));
+        card.addView(Graphite.text(this, "Предпросмотр  ·  Настройки общие для всех виджетов",
+                13, Graphite.MUTED, false), full(4));
+        preview = new FrameLayout(this);
+        preview.setBackground(rounded(Graphite.BG, 12));
+        int height = Math.min(84, Math.max(64, maxDialogHeight() / dp(5)));
+        if (maxDialogHeight() < dp(360)) preview.setVisibility(View.GONE);
+        LinearLayout.LayoutParams sample = full(10);
+        sample.height = dp(height);
+        card.addView(preview, sample);
+        scroll = new ScrollView(this);
+        controls = column();
+        scroll.addView(controls);
+        card.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
+        LinearLayout actions = new LinearLayout(this);
+        actions.addView(button("Сбросить", v -> {
+            draft.clear();
+            populate();
+            scroll.scrollTo(0, 0);
+        }), segment(false));
+        actions.addView(button("Отмена", v -> finish()), segment(true));
+        TextView saveButton = button(getString(R.string.voice_widget_font_save), v -> {
+            save(this, style(draft));
+            VoiceWidgetProvider.refresh(this);
+            if (widgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
+                setResult(RESULT_OK, new Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId));
             }
-        };
-        scroll.setBackground(rounded(Graphite.CARD, 16));
-        scroll.setClipToOutline(true);
-        scroll.addView(card);
-        return scroll;
-    }
-
-    private LinearLayout sizeBlock(boolean heading) {
-        LinearLayout block = new LinearLayout(this);
-        block.setOrientation(LinearLayout.VERTICAL);
-        TextView label = Graphite.text(this, "", 20, Graphite.TEXT, true);
-        label.setGravity(Gravity.CENTER_HORIZONTAL);
-        block.addView(label);
-
-        LinearLayout steps = new LinearLayout(this);
-        steps.setOrientation(LinearLayout.HORIZONTAL);
-        steps.addView(stepButton(heading ? "Заголовок меньше" : "Текст меньше", heading, -1),
-                segmentParams(false));
-        steps.addView(stepButton(heading ? "Заголовок больше" : "Текст больше", heading, 1),
-                segmentParams(true));
-        block.addView(steps, fullWrap(8));
-
-        SeekBar seek = new SeekBar(this);
-        int min = heading ? VoiceWidgetProvider.MIN_TITLE_SP : VoiceWidgetProvider.MIN_FONT_SP;
-        int max = heading ? VoiceWidgetProvider.MAX_TITLE_SP : VoiceWidgetProvider.MAX_FONT_SP;
-        seek.setMax(max - min);
-        seek.setContentDescription(heading ? "Размер заголовка" : getString(R.string.voice_widget_font_title));
-        seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override
-            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
-                if (!fromUser) {
-                    return;
-                }
-                if (heading) {
-                    titleSp = min + progress;
-                } else {
-                    sizeSp = min + progress;
-                }
-                showSizes();
-            }
-
-            @Override public void onStartTrackingTouch(SeekBar seekBar) { }
-            @Override public void onStopTrackingTouch(SeekBar seekBar) { }
+            finish();
         });
-        block.addView(seek, fullWrap(8));
-        if (heading) {
-            titleLabel = label;
-            titleSeek = seek;
-        } else {
-            sizeLabel = label;
-            sizeSeek = seek;
-        }
-        return block;
+        highlight(saveButton, true);
+        actions.addView(saveButton, segment(true));
+        card.addView(actions, full(10));
+        setContentView(card);
+        populate();
     }
 
-    private TextView stepButton(String description, boolean heading, int delta) {
-        TextView button = Graphite.text(this, delta < 0 ? "Меньше" : "Больше", 14, Graphite.TEXT, false);
-        button.setGravity(Gravity.CENTER);
-        button.setContentDescription(description);
-        button.setBackground(rounded(Graphite.RAISED, 8));
-        button.setPadding(Graphite.dp(this, 8), Graphite.dp(this, 11),
-                Graphite.dp(this, 8), Graphite.dp(this, 11));
-        button.setOnClickListener(v -> {
-            if (heading) {
-                titleSp += delta;
+    private void populate() {
+        controls.removeAllViews();
+        WidgetStyle current = style(draft);
+        heading("Карточка");
+        choices(COMPACT, current.compact ? 1 : 0, "С заголовком", "Только статус");
+        EditText title = new EditText(this);
+        title.setSingleLine();
+        title.setHint(getString(R.string.voice_widget_title));
+        title.setContentDescription("Заголовок виджета");
+        title.setTextColor(Graphite.TEXT);
+        title.setHintTextColor(Graphite.MUTED);
+        title.setTextSize(17);
+        title.setFilters(new InputFilter[]{new InputFilter.LengthFilter(WidgetStyle.TITLE_LIMIT)});
+        title.setText(current.title);
+        title.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            public void afterTextChanged(Editable text) {
+                draft.putString(TITLE, text.toString());
+                render();
+            }
+        });
+        controls.addView(title, full(6));
+        heading("Быстрая кнопка справа");
+        choices(SHORTCUT, current.shortcut.ordinal(), "Нет", "Команды", "Проверка", "Настройки");
+        controls.addView(Graphite.text(this, "Основная область запускает и отменяет слушание. "
+                + "Если места мало, заголовок или кнопка скроются.", 13, Graphite.MUTED, false), full(8));
+        heading("Тема");
+        choices(THEME, current.theme.ordinal(), "Atlas", "Тёмная", "Светлая", "Океан");
+        slider("Непрозрачность фона", OPACITY, current.opacity, -1, 100, "%");
+        slider("Скругление углов", RADIUS, current.radius, -1, 40, " dp");
+        slider("Размер заголовка", TITLE_SP, current.titleSp, WidgetStyle.TITLE_MIN, WidgetStyle.TITLE_MAX, " sp");
+        slider("Размер статуса", STATUS_SP, current.statusSp, WidgetStyle.STATUS_MIN, WidgetStyle.STATUS_MAX, " sp");
+        render();
+    }
+
+    private void render() {
+        if (renderPending) return;
+        renderPending = true;
+        preview.postOnAnimation(() -> {
+            renderPending = false;
+            if (isFinishing() || isDestroyed()) return;
+            Context app = getApplicationContext();
+            android.widget.RemoteViews sample = VoiceWidgetProvider.views(app, options, style(draft), base, true);
+            if (preview.getChildCount() == 0) {
+                preview.addView(sample.apply(app, preview), new FrameLayout.LayoutParams(-1, -1));
             } else {
-                sizeSp += delta;
+                sample.reapply(app, preview.getChildAt(0));
             }
-            showSizes();
         });
-        return button;
     }
 
-    private TextView sectionTitle(String title) {
-        return Graphite.text(this, title, 15, Graphite.MUTED, true);
-    }
-
-    private Button confirmButton(String label) {
-        Button button = new Button(this);
-        button.setText(label);
-        button.setAllCaps(false);
-        button.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
-        button.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        button.setTextColor(ON_ACCENT);
-        button.setBackground(rounded(Graphite.ACCENT, 10));
-        button.setPadding(0, Graphite.dp(this, 14), 0, Graphite.dp(this, 14));
-        button.setMinHeight(0);
-        button.setMinimumHeight(0);
-        return button;
-    }
-
-    private Button secondaryButton(String label) {
-        Button button = new Button(this);
-        button.setText(label);
-        button.setAllCaps(false);
-        button.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        button.setTextColor(Graphite.TEXT);
-        button.setBackground(rounded(Graphite.RAISED, 8));
-        button.setPadding(Graphite.dp(this, 16), Graphite.dp(this, 10),
-                Graphite.dp(this, 16), Graphite.dp(this, 10));
-        button.setMinHeight(0);
-        button.setMinimumHeight(0);
-        return button;
-    }
-
-    private void showSizes() {
-        titleSp = VoiceWidgetProvider.clamp(titleSp,
-                VoiceWidgetProvider.MIN_TITLE_SP, VoiceWidgetProvider.MAX_TITLE_SP);
-        sizeSp = VoiceWidgetProvider.clamp(sizeSp,
-                VoiceWidgetProvider.MIN_FONT_SP, VoiceWidgetProvider.MAX_FONT_SP);
-        titleLabel.setText(getString(R.string.voice_widget_font_size, titleSp));
-        sizeLabel.setText(getString(R.string.voice_widget_font_size, sizeSp));
-        // Preview type stays at the widget's own size; the setup card itself uses the climate scale.
-        previewTitle.setTextSize(TypedValue.COMPLEX_UNIT_PX, widgetPx(titleSp));
-        previewStatus.setTextSize(TypedValue.COMPLEX_UNIT_PX, widgetPx(sizeSp));
-        titleSeek.setProgress(titleSp - VoiceWidgetProvider.MIN_TITLE_SP);
-        sizeSeek.setProgress(sizeSp - VoiceWidgetProvider.MIN_FONT_SP);
-    }
-
-    private void save() {
-        VoiceWidgetProvider.prefs(this)
-                .edit()
-                .putInt(VoiceWidgetProvider.KEY_TITLE_SP, titleSp)
-                .putInt(VoiceWidgetProvider.KEY_FONT_SP, sizeSp)
-                .apply();
-        VoiceWidgetProvider.refresh(this);
-        Intent result = new Intent();
-        result.putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId);
-        setResult(RESULT_OK, result);
-        finish();
-    }
-
-    private LinearLayout.LayoutParams fullWrap(int topDp) {
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        params.topMargin = Graphite.dp(this, topDp);
-        return params;
-    }
-
-    private LinearLayout.LayoutParams segmentParams(boolean later) {
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        if (later) {
-            params.leftMargin = Graphite.dp(this, 6);
+    private void choices(String key, int selected, String... labels) {
+        LinearLayout row = new LinearLayout(this);
+        for (int i = 0; i < labels.length; i++) {
+            int index = i;
+            TextView choice = button(labels[i], v -> {
+                if (COMPACT.equals(key)) draft.putBoolean(key, index == 1);
+                else draft.putInt(key, index);
+                for (int j = 0; j < row.getChildCount(); j++) {
+                    highlight((TextView) row.getChildAt(j), j == index);
+                }
+                render();
+            });
+            highlight(choice, i == selected);
+            row.addView(choice, segment(i > 0));
         }
+        controls.addView(row, full(8));
+    }
+
+    private void slider(String name, String key, int initial, int min, int max, String unit) {
+        TextView caption = heading(name);
+        SeekBar bar = new SeekBar(this);
+        bar.setContentDescription(name);
+        bar.setMax(max - min);
+        bar.setProgress(initial - min);
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        TextView minus = button("−", v -> bar.incrementProgressBy(-1));
+        TextView plus = button("+", v -> bar.incrementProgressBy(1));
+        minus.setContentDescription("Уменьшить · " + name);
+        plus.setContentDescription("Увеличить · " + name);
+        row.addView(minus, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        row.addView(bar, new LinearLayout.LayoutParams(0, dp(48), 1f));
+        row.addView(plus, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onStartTrackingTouch(SeekBar bar) {}
+            public void onStopTrackingTouch(SeekBar bar) {}
+            public void onProgressChanged(SeekBar bar, int progress, boolean user) {
+                int value = progress + min;
+                caption.setText(valueLabel(name, value, unit));
+                draft.putInt(key, value);
+                render();
+            }
+        });
+        caption.setText(valueLabel(name, initial, unit));
+        controls.addView(row, full(5));
+    }
+
+    private String valueLabel(String name, int value, String unit) {
+        return getString(R.string.voice_widget_value, name, value == WidgetStyle.AUTO ? "По теме" : value + unit);
+    }
+
+    private TextView heading(String label) {
+        TextView text = Graphite.text(this, label, 16, Graphite.TEXT, true);
+        controls.addView(text, full(16));
+        return text;
+    }
+
+    private LinearLayout column() {
+        LinearLayout column = new LinearLayout(this);
+        column.setOrientation(LinearLayout.VERTICAL);
+        return column;
+    }
+
+    private TextView button(String text, View.OnClickListener listener) {
+        TextView button = Graphite.text(this, text, 15, Graphite.TEXT, true);
+        button.setGravity(Gravity.CENTER);
+        button.setMinHeight(dp(48));
+        button.setPadding(dp(3), dp(5), dp(3), dp(5));
+        highlight(button, false);
+        button.setOnClickListener(listener);
+        return button;
+    }
+
+    private void highlight(TextView button, boolean active) {
+        button.setSelected(active);
+        button.setTextColor(active ? 0xFF102338 : Graphite.TEXT);
+        button.setBackground(rounded(active ? ACCENT : Graphite.RAISED, 10));
+    }
+
+    private LinearLayout.LayoutParams full(int top) {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+        params.topMargin = dp(top);
         return params;
     }
 
-    private GradientDrawable rounded(int color, int radiusDp) {
+    private LinearLayout.LayoutParams segment(boolean gap) {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -2, 1f);
+        if (gap) params.setMarginStart(dp(6));
+        return params;
+    }
+
+    private GradientDrawable rounded(int color, int radius) {
         GradientDrawable background = new GradientDrawable();
         background.setColor(color);
-        background.setCornerRadius(Graphite.dp(this, radiusDp));
+        background.setCornerRadius(dp(radius));
         return background;
     }
 
@@ -359,8 +287,4 @@ public class VoiceWidgetConfigActivity extends Activity {
                 * getApplicationContext().getResources().getDisplayMetrics().density);
     }
 
-    private int widgetPx(int dpOrSp) {
-        return Math.round(dpOrSp
-                * getApplicationContext().getResources().getDisplayMetrics().density);
-    }
 }

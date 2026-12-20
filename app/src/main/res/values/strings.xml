@@ -5,8 +5,7 @@
     <string name="listening">Слушаю</string>
     <string name="voice_widget_title">Голосовой помощник</string>
     <string name="voice_widget_idle_off">Нажмите, чтобы говорить</string>
-    <string name="voice_widget_font_title">Размер текста</string>
-    <string name="voice_widget_font_size">%1$d</string>
+    <string name="voice_widget_value">%1$s  ·  %2$s</string>
     <string name="voice_widget_font_save">Сохранить</string>
     <string name="voice_widget_description">Запуск голосовой сессии GeelyVoiceAssistant</string>
     <string name="notification_channel">Голосовой помощник</string>

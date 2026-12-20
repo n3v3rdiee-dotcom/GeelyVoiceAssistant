@@ -148,7 +148,7 @@ public final class MainActivity extends Activity {
                 () -> startActivity(new Intent(this, SettingsActivity.class))));
         app.addView(menuRow("Диагностика микрофона", "Проверка записи и распознавания",
                 () -> startActivity(new Intent(this, MicAsrDiagnosticActivity.class))));
-        app.addView(menuRow("О приложении", versionName(), this::showAbout));
+        app.addView(menuRow("О приложении", "Версия " + versionName() + " · Проверить обновления", this::showAbout));
 
         TextView modulesLabel = Graphite.text(this, "Модули", 14, Graphite.MUTED, true);
         modulesLabel.setPadding(0, dp(8), 0, dp(8));
@@ -427,12 +427,7 @@ public final class MainActivity extends Activity {
     }
 
     private void showAbout() {
-        new android.app.AlertDialog.Builder(this)
-                .setTitle("О приложении")
-                .setMessage("GeelyVoiceAssistant " + versionName()
-                        + "\nПакет com.geely.voiceassistant\nРаспознавание: sherpa-onnx.\nЛицензия исходного кода: MIT.")
-                .setPositiveButton("Закрыть", null)
-                .show();
+        openSection("about");
     }
 
     private LinearLayout page() {
@@ -449,6 +444,10 @@ public final class MainActivity extends Activity {
         TextView version = Graphite.text(this, versionName(), 14, accent, true);
         version.setBackground(rounded(Graphite.RAISED, 12));
         version.setPadding(dp(12), dp(6), dp(12), dp(6));
+        version.setMinHeight(dp(48));
+        version.setGravity(Gravity.CENTER);
+        version.setContentDescription("О приложении и обновлениях");
+        version.setOnClickListener(v -> showAbout());
         header.addView(version);
         root.addView(header);
 
