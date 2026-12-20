@@ -202,7 +202,7 @@ public final class SettingsActivity extends Activity {
         listening.addView(menuRow("Распознавание", "Таймаут, пауза и обработка звука", () -> openSection("recognition")));
 
         LinearLayout reply = group(page, "Ответ");
-        reply.addView(menuRow("Речь", settings.ttsEnabled() ? "Ответ произносится" : "Ответ показывается уведомлением",
+        reply.addView(menuRow("Речь", ReplyDisplay.summary(settings.replyMode(), settings.ttsEnabled()),
                 () -> openSection("speech")));
         reply.addView(menuRow("Звук", audioSummary(), () -> openSection("sound")));
 
@@ -799,7 +799,7 @@ public final class SettingsActivity extends Activity {
 
     private void probeSpeech(TextView availability) {
         final int generation = ++speechProbeGeneration;
-        speechProbe = new TextToSpeech(this, status -> runOnUiThread(() -> {
+        speechProbe = new TextToSpeech(this, status -> availability.post(() -> {
             if (generation != speechProbeGeneration || isFinishing()) {
                 return;
             }
@@ -815,6 +815,7 @@ public final class SettingsActivity extends Activity {
             availability.setText(ready
                     ? "Синтез речи доступен и готов к использованию"
                     : "Синтез речи недоступен. Ответы будут только текстом");
+            stopSpeechProbe();
         }));
     }
 

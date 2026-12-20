@@ -25,9 +25,9 @@ def discover(name):
     raise SystemExit("Start the AVD with -grpc PORT -grpc-use-token")
 
 
-def samples(names):
+def samples(names, leading_ms=2000):
     silence = bytes(64000)
-    data = bytearray(silence)
+    data = bytearray(leading_ms * 32)  # 16 kHz mono PCM16
     for name in names:
         with wave.open(str(CLIPS / (name + ".wav"))) as clip:
             if (clip.getframerate(), clip.getnchannels(), clip.getsampwidth()) != (16000, 1, 2):
@@ -40,6 +40,8 @@ def samples(names):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("avd", choices=["Geely_API_28", "Geely_API_30"])
+    parser.add_argument("--verify-spoken-retry", action="store_true",
+                        help="Check retry after spoken errors on Geely_API_30 with TTS enabled")
     parser.add_argument("--verify-recovery", action="store_true",
                         help="Inject 35 s of digital zeros before testing speech and check capture recovery")
     parser.add_argument("--idle-seconds", type=int, default=0,
@@ -88,6 +90,41 @@ def main():
 
     def signal_count(log):
         return re.findall(r"signalBuffers=(\d+)", log)
+
+    if args.verify_spoken_retry:
+        if args.avd != "Geely_API_30" or run("shell", "getprop", "ro.kernel.qemu") != "1":
+            raise SystemExit("Spoken retry test requires a dedicated Android 11 emulator")
+        if run("shell", "getprop", "ro.build.version.sdk") != "30":
+            raise SystemExit("Expected Android 11")
+        for repeat in (False, True):
+            since = run("shell", "date", "+%s.%N")
+            run("shell", "su 0 am start-foreground-service -n " + PACKAGE
+                + "/.AssistantService -a phrase --es phrase абракадабра")
+            for _ in range(40):
+                if "reply spoken" in logs(since):
+                    break
+                time.sleep(0.1)
+            else:
+                raise SystemExit("Enable spoken replies and a Russian TTS engine before testing")
+            if repeat:
+                # A second miss must not repeat the error or close the retry window.
+                run("shell", "su 0 am start-foreground-service -n " + PACKAGE
+                    + "/.AssistantService -a phrase --es phrase абракадабра")
+                # Feed the real command without another wake phrase, just after speech ends.
+                inject(samples(["kakaya-temperatura"], leading_ms=250))
+            for _ in range(60):
+                current = logs(since)
+                if "other audio restored" in current:
+                    break
+                time.sleep(0.25)
+            heard = re.findall(r"GvaVoice: heard: ([^\r\n]+)", current)
+            expected = ["абракадабра"] + (["абракадабра", "какая температура"] if repeat else [])
+            if (heard != expected or current.count("reply spoken") != (2 if repeat else 1)
+                    or current.count("session start source=") != 1 or current.count("session end") != 1
+                    or current.count("other audio restored") != 1 or run("shell", "pidof", PACKAGE) != pid):
+                raise SystemExit("Spoken retry failed, repeat=" + str(repeat))
+            print(args.avd, "spoken retry PASS", "with command" if repeat else "silence")
+        return
 
     if args.verify_recovery:
         since = run("shell", "date", "+%s.%N")

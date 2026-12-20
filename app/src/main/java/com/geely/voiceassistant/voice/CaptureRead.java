@@ -8,6 +8,20 @@ final class CaptureRead {
         void pause(long millis) throws InterruptedException;
     }
 
+    // The worker waits for spoken replies. Only consume PCM already queued at that
+    // point, without waiting for a new frame or polling a continuous input forever.
+    static int discardQueued(Source source, short[] scratch, int capacity) {
+        int total = 0;
+        for (int i = 0; i < 16 && total < capacity; i++) {
+            int length = Math.min(capacity - total, scratch.length);
+            int n = source.read(scratch, 0, length);
+            if (n < 0) return n;
+            total += n;
+            if (n < length) break;
+        }
+        return total;
+    }
+
     static int frame(short[] buffer, Source source, Clock clock) throws InterruptedException {
         long deadline = clock.now() + 100;
         int count = 0;

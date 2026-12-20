@@ -16,8 +16,17 @@ final class ReplyDisplay {
         return mode == NOTIFICATION && !spoken;
     }
 
-    static boolean showVisual(int mode, UsageData.Result result, boolean retry) {
-        return mode == AUTO && !(retry && result == UsageData.Result.TIMEOUT);
+    static boolean silentRetry(UsageData.Result result, boolean retry) {
+        return retry && (result == UsageData.Result.TIMEOUT || result == UsageData.Result.UNKNOWN);
+    }
+
+    static String summary(int stored, boolean spoken) {
+        if (spoken) return "Ответ произносится";
+        return switch (mode(stored)) {
+            case OFF -> "Сообщения выключены";
+            case NOTIFICATION -> "Ответ показывается уведомлением";
+            default -> "Ответ в облаке или виджете";
+        };
     }
 
     static int icon(UsageData.Result result) {

@@ -100,6 +100,7 @@ public final class AssistantService extends Service {
     private boolean micFailureLogged;
     private String lastWakeHeard = "";
     private AssistantState.Snapshot lastPublished;
+    private final Runnable refreshWidget = () -> VoiceWidgetProvider.refresh(this);
     private final PollGate cabinPoll = new PollGate(500);
     private final WakeInput wakeInput = new WakeInput();
     private Event lastWakeStatus;
@@ -232,6 +233,7 @@ public final class AssistantService extends Service {
         running = false;
         if (observingScreen) unregisterReceiver(screenReceiver);
         main.removeCallbacks(checkWake);
+        main.removeCallbacks(refreshWidget);
         if (SystemHealth.activeCar == car) SystemHealth.activeCar = null;
         // The worker owns AudioRecord for its entire lifetime, including teardown.
         if (worker != null) worker.cancel(true);
@@ -397,7 +399,6 @@ public final class AssistantService extends Service {
                 engine = null;
             }
             VoiceChain.noteWorker(false);
-            VoiceChain.noteMic(false, 0, 0, 0, 0, "");
             if (running) {
                 AssistantState.noteWorker(false);
                 publishStatus();
@@ -901,14 +902,21 @@ public final class AssistantService extends Service {
                 }
             }
         }
+        usage.finish(text, reply, result, received, routeMs);
+        // Keep accepting commands, but do not let noise repeat the error cue or
+        // extend the retry window indefinitely while music stays attenuated.
+        if (ReplyDisplay.silentRetry(result, retryAfterUnknown)) {
+            if (keepSession) usage.nextTurn();
+            return keepSession && SystemClock.elapsedRealtime() < sessionDeadline;
+        }
         int replyMode = ReplyDisplay.mode(settings.replyMode());
-        if (ReplyDisplay.showVisual(replyMode, result, retryAfterUnknown) && running && !toggle.cancelled()) {
+        if (replyMode == ReplyDisplay.AUTO && running && !toggle.cancelled()) {
             showVisualReply(reply, result);
         }
-        usage.finish(text, reply, result, received, routeMs);
         settings.setLastResult(reply);
         boolean speak = settings.ttsEnabled() && settings.soundGain() > 0;
         boolean spoken = speak && speaker.speakAndWait(reply, () -> !running || toggle.cancelled());
+        if (spoken && mic != null && running) mic.discardSpokenReply();
         if (speak && !toggle.cancelled()) {
             Diagnostics.record(spoken ? Event.TTS_SPOKEN : Event.TTS_FAILED);
         }
@@ -946,11 +954,10 @@ public final class AssistantService extends Service {
             sessionLive = false;
             debugSession = false;
             AssistantState.noteListening(false);
-            lastPublished = null;
-            main.post(() -> {
-                VoiceWidgetProvider.refresh(AssistantService.this);
-                sendBroadcast(new Intent(Actions.SESSION_STOP).setPackage(getPackageName()));
-            });
+            // publishStatus below already updates the widget. Only the listening
+            // activity needs this stop signal, including when it is above a projection.
+            main.post(() -> sendBroadcast(new Intent(Actions.SESSION_STOP)
+                    .setPackage(getPackageName()).addFlags(Intent.FLAG_RECEIVER_REGISTERED_ONLY)));
             if (running) {
                 enterForeground(getString(R.string.notification_idle));
             }
@@ -973,7 +980,10 @@ public final class AssistantService extends Service {
         AssistantState.Snapshot snapshot = AssistantState.snapshot();
         if (snapshot.sameWidgetStatus(lastPublished)) return;
         lastPublished = snapshot;
-        VoiceWidgetProvider.refresh(this);
+        // Keep RemoteViews rendering away from the microphone loop and serialize
+        // it with the main-thread reply and expiry callbacks.
+        main.removeCallbacks(refreshWidget);
+        main.post(refreshWidget);
     }
 
     private void showIslandIfNeeded() {

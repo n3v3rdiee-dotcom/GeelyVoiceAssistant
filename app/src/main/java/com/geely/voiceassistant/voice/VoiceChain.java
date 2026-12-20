@@ -102,6 +102,13 @@ public final class VoiceChain {
 
     public static synchronized void noteWorker(boolean alive) {
         workerAlive = alive;
+        if (!alive) {
+            noteMic(false, 0, 0, 0, 0, "");
+            noteModel(false, "");
+            fedToEngine = wakeMatch = endpointSeen = finalSeen = false;
+            decodeBuffers = 0;
+            partial = lastFinal = liveDumpText = "";
+        }
     }
 
     public static synchronized void noteModel(boolean loaded, String status) {
@@ -120,15 +127,17 @@ public final class VoiceChain {
         micOpen = open;
         lastRead = read;
         recordingState = state;
-        rms = levelRms;
-        peak = levelPeak;
+        rms = open && read > 0 ? levelRms : 0;
+        peak = open && read > 0 ? levelPeak : 0;
         micFailure = failure == null ? "" : failure;
-        if (stats != null) {
+        if (open && read > 0 && stats != null) {
             sampleMin = stats.min;
             sampleMax = stats.max;
             sampleMean = stats.mean;
             clipped = stats.clipped;
             zeroCross = stats.zeroCross;
+        } else {
+            sampleMin = sampleMax = sampleMean = clipped = zeroCross = 0;
         }
     }
 

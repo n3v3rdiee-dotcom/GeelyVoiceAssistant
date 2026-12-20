@@ -24,6 +24,7 @@ public final class MicCapture {
     private NoiseSuppressor suppressor;
     private AcousticEchoCanceler canceler;
     private boolean reopenedThisSilence;
+    private short[] discardBuffer;
     private final MicRetry retry = new MicRetry();
     private int lastRead;
     private int lastRecordingState = AudioRecord.RECORDSTATE_STOPPED;
@@ -132,6 +133,18 @@ public final class MicCapture {
             signalBuffers++;
         }
         return read;
+    }
+
+    /** Called only by the capture worker, after TTS completes. */
+    public void discardSpokenReply() {
+        if (record == null || !recording()) return;
+        try {
+            if (discardBuffer == null) discardBuffer = new short[1600];
+            int read = CaptureRead.discardQueued(source, discardBuffer, record.getBufferSizeInFrames());
+            if (read < 0) fail(readReason(read), SystemClock.elapsedRealtime());
+        } catch (RuntimeException error) {
+            Log.w(TAG, "Cannot discard queued speech", error);
+        }
     }
 
     public boolean silenced(List<AudioRecordingConfiguration> configs) {

@@ -17,12 +17,19 @@ public class BetaSettingsTest {
     }
 
     @Test public void silentRetryDoesNotReplaceRecognitionError() {
-        assertTrue(ReplyDisplay.showVisual(ReplyDisplay.AUTO, UsageData.Result.TIMEOUT, false));
-        assertFalse(ReplyDisplay.showVisual(ReplyDisplay.AUTO, UsageData.Result.TIMEOUT, true));
-        assertTrue(ReplyDisplay.showVisual(ReplyDisplay.AUTO, UsageData.Result.UNKNOWN, true));
-        assertTrue(ReplyDisplay.showVisual(ReplyDisplay.AUTO, UsageData.Result.OK, true));
-        assertFalse(ReplyDisplay.showVisual(ReplyDisplay.NOTIFICATION, UsageData.Result.OK, false));
-        assertFalse(ReplyDisplay.showVisual(ReplyDisplay.OFF, UsageData.Result.UNKNOWN, false));
+        for (UsageData.Result result : UsageData.Result.values()) {
+            assertFalse(ReplyDisplay.silentRetry(result, false));
+            assertEquals(result == UsageData.Result.TIMEOUT || result == UsageData.Result.UNKNOWN,
+                    ReplyDisplay.silentRetry(result, true));
+        }
+    }
+
+    @Test public void speechSummaryReflectsSavedModeIncludingLegacyPopup() {
+        assertEquals("Ответ в облаке или виджете", ReplyDisplay.summary(0, false));
+        assertEquals("Ответ показывается уведомлением", ReplyDisplay.summary(1, false));
+        assertEquals("Ответ в облаке или виджете", ReplyDisplay.summary(2, false));
+        assertEquals("Сообщения выключены", ReplyDisplay.summary(3, false));
+        assertEquals("Ответ произносится", ReplyDisplay.summary(1, true));
     }
 
     @Test public void onlyConfirmedVisibleWidgetReplacesCloud() {

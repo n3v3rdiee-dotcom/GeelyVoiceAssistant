@@ -24,6 +24,22 @@ public class CaptureReadTest implements CaptureRead.Clock {
         }
     }
 
+    @Test public void queuedSpeechStopsAtFirstShortReadWithoutWaitingForNextCommand() {
+        int[] reads = {1600, 320, 1600};
+        int[] index = {0};
+        int n = CaptureRead.discardQueued((b, off, len) -> reads[index[0]++], new short[1600], 8000);
+        assertEquals(1920, n);
+        assertEquals(2, index[0]);
+    }
+
+    @Test public void speechDrainIsBoundedAndPropagatesRecorderErrors() {
+        short[] frame = new short[1600];
+        assertEquals(0, CaptureRead.discardQueued((b, off, len) -> 0, frame, 8000));
+        assertEquals(8010, CaptureRead.discardQueued((b, off, len) -> len, frame, 8010));
+        assertEquals(-6, CaptureRead.discardQueued((b, off, len) -> -6, frame, 8000));
+        assertEquals(16 * frame.length, CaptureRead.discardQueued((b, off, len) -> len, frame, Integer.MAX_VALUE));
+    }
+
     @Test public void partialFramesPreserveOffsetAndErrors() throws Exception {
         short[] frame = new short[1600];
         assertEquals(1600, CaptureRead.frame(frame, (b, off, len) -> {

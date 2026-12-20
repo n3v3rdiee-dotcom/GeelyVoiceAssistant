@@ -30,12 +30,34 @@ public final class Earcons {
         PLAYER.allowCoreThreadTimeOut(true);
     }
 
+    // Accessed only by PLAYER. Keep at most one PCM buffer per cue (under 17 KiB total).
+    private static final java.util.EnumMap<SettingsStore.Cue, CueSamples> CACHE =
+            new java.util.EnumMap<>(SettingsStore.Cue.class);
+
+    static final class CueSamples {
+        private int tone;
+        private int volume;
+        private short[] pcm;
+
+        short[] get(int selected, int percent) {
+            if (pcm == null || tone != selected || volume != percent) {
+                pcm = render(selected, percent);
+                tone = selected;
+                volume = percent;
+            }
+            return pcm;
+        }
+    }
+
     public static void playCue(SettingsStore settings, SettingsStore.Cue cue, boolean preview) {
         if (!preview && !settings.cueEnabled(cue)) return;
         int tone = settings.cueTone(cue);
         int volume = settings.cueVolume(cue);
         int gain = settings.soundGain();
-        if (gain > 0) PLAYER.execute(() -> play(render(tone, volume), gain));
+        if (gain > 0) PLAYER.execute(() -> {
+            CueSamples samples = CACHE.computeIfAbsent(cue, key -> new CueSamples());
+            play(samples.get(tone, volume), gain);
+        });
     }
 
     // Short attacks and tapered tails avoid clicks. Time is measured in seconds.

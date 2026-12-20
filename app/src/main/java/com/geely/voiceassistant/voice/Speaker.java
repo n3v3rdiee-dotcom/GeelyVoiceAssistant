@@ -3,6 +3,9 @@ package com.geely.voiceassistant.voice;
 import com.geely.voiceassistant.Diagnostics;
 import com.geely.voiceassistant.Diagnostics.Event;
 import android.content.Context;
+import android.content.SharedPreferences;
+import android.os.Handler;
+import android.os.Looper;
 import android.media.AudioAttributes;
 import android.media.AudioManager;
 import android.speech.tts.TextToSpeech;
@@ -14,17 +17,33 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
-public final class Speaker {
+public final class Speaker implements SharedPreferences.OnSharedPreferenceChangeListener {
     private static final String TAG = "GvaVoice";
 
+    private final Handler main = new Handler(Looper.getMainLooper());
     private Context app;
+    private SettingsStore settings;
+    private int generation;
+    private boolean stopped;
     private volatile TextToSpeech tts;
     private volatile boolean ready;
     private volatile boolean connecting;
 
     public void start(Context context) {
         app = context.getApplicationContext();
-        connect();
+        settings = new SettingsStore(app);
+        settings.raw().registerOnSharedPreferenceChangeListener(this);
+        updateConnection();
+    }
+
+    @Override public void onSharedPreferenceChanged(SharedPreferences prefs, String key) {
+        if (key == null || "tts_enabled".equals(key)) updateConnection();
+    }
+
+    private synchronized void updateConnection() {
+        if (stopped) return;
+        if (settings.ttsEnabled()) connect();
+        else disconnect();
     }
 
     public boolean available() {
@@ -32,6 +51,16 @@ public final class Speaker {
     }
 
     public boolean speakAndWait(String text, BooleanSupplier cancelled) {
+        if (cancelled.getAsBoolean() || !settings.ttsEnabled()) return false;
+        try {
+            return speak(text, cancelled);
+        } catch (RuntimeException failure) {
+            Log.w(TAG, "TTS service unavailable", failure);
+            return false;
+        }
+    }
+
+    private boolean speak(String text, BooleanSupplier cancelled) {
         if (!available()) {
             connect();
             waitUntilReady(cancelled);
@@ -70,7 +99,6 @@ public final class Speaker {
         });
         applyAudioChannel(current);
         android.os.Bundle params = new android.os.Bundle();
-        SettingsStore settings = new SettingsStore(app);
         params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, settings.speechVolume() * settings.soundGain() / 10000f);
         if (cancelled.getAsBoolean()
                 || current.speak(text, TextToSpeech.QUEUE_FLUSH, params, id) != TextToSpeech.SUCCESS) {
@@ -79,7 +107,7 @@ public final class Speaker {
         }
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(12);
         try {
-            while (!cancelled.getAsBoolean() && System.nanoTime() < deadline) {
+            while (current == tts && ready && !cancelled.getAsBoolean() && System.nanoTime() < deadline) {
                 if (done.await(80, TimeUnit.MILLISECONDS)) {
                     if (success.get()) {
                         Log.i(TAG, "reply spoken");
@@ -90,58 +118,80 @@ public final class Speaker {
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
         }
-        current.stop();
+        if (current == tts) current.stop();
         Log.i(TAG, "reply not spoken: speech did not finish");
         return false;
     }
 
-    public void stop() {
+    public synchronized void stop() {
+        stopped = true;
+        if (settings != null) settings.raw().unregisterOnSharedPreferenceChangeListener(this);
+        disconnect();
+    }
+
+    private void disconnect() {
+        generation++;
         connecting = false;
         ready = false;
-        if (tts != null) {
-            tts.stop();
-            tts.shutdown();
-            tts = null;
+        TextToSpeech old = tts;
+        tts = null;
+        if (old == null) return;
+        try {
+            old.stop();
+        } catch (RuntimeException error) {
+            Log.w(TAG, "TTS stop failed", error);
+        }
+        try {
+            old.shutdown();
+        } catch (RuntimeException error) {
+            Log.w(TAG, "TTS shutdown failed", error);
         }
     }
 
     private synchronized void connect() {
-        if (app == null || connecting || available()) {
-            return;
-        }
+        if (stopped || connecting || available() || !settings.ttsEnabled()) return;
+        disconnect();
         connecting = true;
-        ready = false;
-        if (tts != null) {
-            tts.shutdown();
-            tts = null;
+        int token = generation;
+        try {
+            // Some engines report failure before their constructor returns.
+            tts = new TextToSpeech(app, status -> main.post(() -> initialized(token, status)));
+        } catch (RuntimeException failure) {
+            connecting = false;
+            Diagnostics.record(Event.TTS_FAILED);
+            Log.w(TAG, "TTS connection failed", failure);
         }
-        tts = new TextToSpeech(app, status -> {
-            TextToSpeech current = tts;
-            if (status != TextToSpeech.SUCCESS || current == null) {
-                ready = false;
-                connecting = false;
-                Diagnostics.record(Event.TTS_FAILED);
+    }
+
+    private synchronized void initialized(int token, int status) {
+        if (token != generation || stopped) return;
+        try {
+            if (status != TextToSpeech.SUCCESS || tts == null) {
                 Log.w(TAG, "tts init failed status=" + status);
                 return;
             }
-            int language = current.setLanguage(new Locale("ru", "RU"));
+            int language = tts.setLanguage(new Locale("ru", "RU"));
             if (language < 0) {
                 Log.w(TAG, "tts russian unavailable result=" + language + ", using the engine language");
             }
-            applyAudioChannel(current);
+            applyAudioChannel(tts);
             ready = true;
-            connecting = false;
             Diagnostics.record(Event.TTS_READY);
             Log.i(TAG, "tts ready language=" + language);
-        });
+        } catch (RuntimeException failure) {
+            Log.w(TAG, "TTS initialization failed", failure);
+        } finally {
+            connecting = false;
+            if (!ready) {
+                Diagnostics.record(Event.TTS_FAILED);
+                disconnect();
+            }
+        }
     }
 
     /** Same routing Jarvis uses: audio_channel 3 is the music stream, otherwise the phone stream. */
     private void applyAudioChannel(TextToSpeech current) {
-        if (app == null || current == null) {
-            return;
-        }
-        int channel = new SettingsStore(app).audioChannel();
+        int channel = settings.audioChannel();
         int stream = channel == 3 ? AudioManager.STREAM_MUSIC : AudioManager.STREAM_VOICE_CALL;
         current.setAudioAttributes(new AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_ASSISTANT)
@@ -154,7 +204,7 @@ public final class Speaker {
     private void waitUntilReady(BooleanSupplier cancelled) {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(4);
         try {
-            while (!available() && !cancelled.getAsBoolean() && System.nanoTime() < deadline) {
+            while (connecting && !available() && !cancelled.getAsBoolean() && System.nanoTime() < deadline) {
                 Thread.sleep(50);
             }
         } catch (InterruptedException interrupted) {

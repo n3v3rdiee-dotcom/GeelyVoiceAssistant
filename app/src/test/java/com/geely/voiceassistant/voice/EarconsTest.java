@@ -10,6 +10,19 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class EarconsTest {
+    @Test public void repeatedCuesReuseSamplesUntilToneOrVolumeChanges() {
+        var cache = new Earcons.CueSamples();
+        short[] initial = cache.get(2, 25);
+        for (int i = 0; i < 100; i++) assertSame(initial, cache.get(2, 25));
+        assertArrayEquals(Earcons.render(2, 25), initial);
+        short[] louder = cache.get(2, 85);
+        assertNotSame(initial, louder);
+        assertArrayEquals(Earcons.render(2, 85), louder);
+        for (int tone = 0; tone < SettingsStore.CUE_COUNT; tone++)
+            assertArrayEquals(Earcons.render(tone, 85), cache.get(tone, 85));
+        assertArrayEquals(initial, cache.get(2, 25));
+    }
+
     @Test public void everySelectionProducesItsOwnShortSignalWithoutClicksOrClipping() {
         Set<Integer> signatures = new HashSet<>();
         for (int tone = 0; tone < SettingsStore.CUE_COUNT; tone++) {
