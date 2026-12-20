@@ -90,6 +90,40 @@ public class BackupImportTest {
         }
     }
 
+    @Test public void oldBackupsLeaveAppearanceAlone() throws Exception {
+        File dir = Files.createTempDirectory("gva-legacy").toFile();
+        MemoryPreferences screen = new MemoryPreferences();
+        screen.values.put("large", true);
+        JSONObject root = new JSONObject().put("format", BackupCodec.FORMAT).put("version", 1)
+                .put("settings", new JSONObject().put("wake_enabled", true));
+        Assert.assertTrue(BackupImport.apply(dir, new MemoryPreferences(), root, Map.of("screen_appearance", screen)));
+        Assert.assertEquals(true, screen.values.get("large"));
+        root.put("screen_appearance", new JSONObject().put("large", false));
+        Assert.assertTrue(BackupImport.apply(dir, new MemoryPreferences(), root, Map.of("screen_appearance", screen)));
+        Assert.assertEquals(false, screen.values.get("large"));
+    }
+
+    @Test public void brokenFileWriteRollsBackWidgetAndScreen() throws Exception {
+        File dir = Files.createTempDirectory("gva-groups").toFile();
+        MemoryPreferences screen = new MemoryPreferences(), widget = new MemoryPreferences();
+        widget.values.put("theme", 3);
+        screen.values.put("large", true);
+        JSONObject root = new JSONObject().put("format", BackupCodec.FORMAT).put("version", 1)
+                .put("screen_appearance", new JSONObject().put("large", false))
+                .put("gva_widget", new JSONObject().put("theme", 0)).put("scripts", new JSONArray());
+        BackupImport.writer = (file, text) -> false;
+        try {
+            BackupImport.apply(dir, new MemoryPreferences(), root, Map.of("screen_appearance", screen, "gva_widget", widget));
+            Assert.fail();
+        } catch (IllegalStateException expected) {
+            Assert.assertTrue(expected.getMessage().contains("scripts"));
+        } finally {
+            BackupImport.writer = AtomicFiles::write;
+        }
+        Assert.assertEquals(3, widget.values.get("theme"));
+        Assert.assertEquals(true, screen.values.get("large"));
+    }
+
     private static final class MemoryPreferences implements BackupImport.Preferences {
         final Map<String, Object> values = new LinkedHashMap<String, Object>();
 

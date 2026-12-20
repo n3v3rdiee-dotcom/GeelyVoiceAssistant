@@ -26,6 +26,7 @@ import com.geely.voiceassistant.store.UserLibrary;
 import com.geely.voiceassistant.voice.CabinMicPolicy;
 import com.geely.voiceassistant.voice.Earcons;
 import com.geely.voiceassistant.voice.MicCapture;
+import com.geely.voiceassistant.voice.MicWatchdog;
 import com.geely.voiceassistant.voice.PollGate;
 import com.geely.voiceassistant.voice.WakeInput;
 import com.geely.voiceassistant.voice.SessionAudio;
@@ -58,6 +59,8 @@ public final class AssistantService extends Service {
     private Speaker speaker;
     private SpeechEngine engine;
     private MicCapture mic;
+    private final MicWatchdog watchdog = new MicWatchdog();
+    private boolean awaitingSignal;
     static final String ACTION_BOOT = "boot";
     private volatile int automaticStartId;
     private int micStartFailures;
@@ -80,6 +83,7 @@ public final class AssistantService extends Service {
     }
 
     private volatile boolean debugSession;
+    private Usage usage;
     private long sessionDeadline;
     private boolean wakePreview;
     private boolean micFailureLogged;
@@ -140,6 +144,7 @@ public final class AssistantService extends Service {
     public void onCreate() {
         super.onCreate();
         settings = new SettingsStore(this);
+        usage = new Usage(this);
         if (!settings.assistantEnabled()) {
             stopSelf();
             return;
@@ -416,6 +421,7 @@ public final class AssistantService extends Service {
                 return nextDiagnostic;
             }
             if (!ensureMic()) {
+                watchdog.reset();
                 endSessionIfActive();
                 discardInterruptedWake();
                 if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -445,11 +451,12 @@ public final class AssistantService extends Service {
                 return nextDiagnostic;
             }
             refreshCabinPoll();
-            if (cachedSilenced) {
+            if (cachedSilenced && !session && !cachedCall && !cachedNamedRecorder) {
                 mic.reopenOnce(settings.noiseSuppress(), settings.echoCancel());
             }
             read = mic.read(buffer);
             publishMic();
+            if (recoverStalledMic(read)) return nextDiagnostic;
             if (read < 0) {
                 endSessionIfActive();
                 discardInterruptedWake();
@@ -584,6 +591,7 @@ public final class AssistantService extends Service {
                 Diagnostics.record(Event.WAKE_CONFIRMED);
                 if (wakePreview) {
                     wakePreview = false;
+                    usage.confirmed(true);
                     sessionDeadline = SystemClock.elapsedRealtime() + settings.listenTimeoutMs();
                 } else {
                     beginSession("wake");
@@ -728,6 +736,31 @@ public final class AssistantService extends Service {
         }
     }
 
+    private boolean recoverStalledMic(int read) {
+        if (awaitingSignal && read > 0 && mic.peak() > 0) {
+            awaitingSignal = false;
+            Diagnostics.record(Event.MIC_SIGNAL_RETURNED);
+            Log.i(TAG, "microphone signal returned");
+        }
+        boolean idle = running && !session && !cachedSilenced && !cachedCall && !cachedNamedRecorder
+                && !cachedPassenger && settings.wakeEnabled();
+        MicWatchdog.Reason reason = watchdog.observe(SystemClock.elapsedRealtime(), read, mic.peak(), idle);
+        if (reason == MicWatchdog.Reason.NONE) return false;
+
+        // Respect hardware mute and Android's microphone privacy controls.
+        android.media.AudioManager audio = getSystemService(android.media.AudioManager.class);
+        if (audio == null || audio.isMicrophoneMute() || mic.silenced(this)
+                || CabinMicPolicy.callActive(this) || CabinMicPolicy.namedForeignRecorder(this)) return false;
+        Diagnostics.record(reason == MicWatchdog.Reason.ZERO_PCM ? Event.MIC_ZERO_PCM : Event.MIC_EMPTY_READS);
+        Log.w(TAG, "reopening idle microphone: " + reason);
+        awaitingSignal = true;
+        // Only the capture worker touches the recorder. The next iteration opens it
+        // through ensureMic(), preserving the normal permission and retry handling.
+        mic.close();
+        discardInterruptedWake();
+        return true;
+    }
+
     private void reportMicFailure(String reason) {
         if (!micFailureLogged) Diagnostics.record(Event.MIC_ERROR);
         micFailureLogged = true;
@@ -755,6 +788,7 @@ public final class AssistantService extends Service {
         if (!running || !toggle.begin("button".equals(source))) {
             return;
         }
+        usage.begin();
         wakePreview = preview;
         if (!preview) clearWakeTail();
         session = true;
@@ -772,6 +806,7 @@ public final class AssistantService extends Service {
             publishStatus();
             enterForeground(getString(R.string.notification_listen));
             main.post(this::showIslandIfNeeded);
+            usage.ready("wake".equals(source), preview);
             if (!preview && engine != null) {
                 engine.resetUtterance();
             }
@@ -812,6 +847,9 @@ public final class AssistantService extends Service {
     }
 
     private boolean handleCommand(String text, boolean timeout) {
+        long received = SystemClock.elapsedRealtime();
+        UsageData.Result result = UsageData.Result.TIMEOUT;
+        long routeMs = 0;
         String reply;
         boolean keepSession = false;
         if (timeout) {
@@ -829,11 +867,15 @@ public final class AssistantService extends Service {
             if (SpeechLog.includeText(BuildConfig.DEBUG)) {
                 Log.i(TAG, "heard: " + text);
             }
+            long routeStart = SystemClock.elapsedRealtime();
             CommandRouter.ChainOutcome outcome = router.execute(text);
+            routeMs = SystemClock.elapsedRealtime() - routeStart;
             if (!running || toggle.cancelled()) {
                 return false;
             }
             reply = outcome.reply;
+            result = !outcome.recognized ? UsageData.Result.UNKNOWN
+                    : outcome.successful ? UsageData.Result.OK : UsageData.Result.FAILED;
             if (!outcome.recognized) {
                 keepSession = true;
                 debugSession = false;
@@ -845,6 +887,7 @@ public final class AssistantService extends Service {
                 showCommandStartingPopup(reply);
             }
         }
+        usage.finish(text, reply, result, received, routeMs);
         settings.setLastResult(reply);
         boolean spoken = settings.ttsEnabled()
                 && speaker.speakAndWait(reply, () -> !running || toggle.cancelled());
@@ -856,6 +899,7 @@ public final class AssistantService extends Service {
             showReplyNotification(reply);
         }
         if (keepSession) {
+            usage.nextTurn();
             sessionDeadline = SystemClock.elapsedRealtime() + settings.listenTimeoutMs();
         }
         return keepSession;
@@ -872,6 +916,7 @@ public final class AssistantService extends Service {
             AssistantState.noteListening(false);
             lastPublished = "";
             main.post(() -> {
+                usage.publishReply();
                 VoiceWidgetProvider.refresh(AssistantService.this);
                 sendBroadcast(new Intent(Actions.SESSION_STOP).setPackage(getPackageName()));
             });

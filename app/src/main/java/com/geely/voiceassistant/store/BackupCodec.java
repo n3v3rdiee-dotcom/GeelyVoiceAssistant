@@ -29,7 +29,8 @@ public final class BackupCodec {
             "other_audio_mode",
             "earcons_enabled",
             "autostart",
-            "last_result",
+            "cloud_position", "cloud_color", "cloud_opacity", "cloud_square", "cloud_animate",
+            "favorite_phrases",
             "car_model",
             "module_order",
             "disabled_functions",
@@ -48,6 +49,9 @@ public final class BackupCodec {
         if (root.has("settings") && !validSettings(root.optJSONObject("settings"))) {
             return false;
         }
+        for (String group : GROUPS) {
+            if (root.has(group) && !validGroup(group, root.optJSONObject(group))) return false;
+        }
         if (!arrayOrAbsent(root, "scripts")
                 || !arrayOrAbsent(root, "shortcuts")
                 || !arrayOrAbsent(root, "bookmarks")
@@ -63,6 +67,49 @@ public final class BackupCodec {
                 && objectsIn(root.optJSONArray("synonyms"));
     }
 
+    static final String[] GROUPS = {"screen_appearance", "gva_widget", "updates"};
+
+    private static boolean range(Object value, int min, int max) {
+        return value instanceof Integer n && n >= min && n <= max;
+    }
+
+    private static boolean validGroup(String group, JSONObject data) {
+        if (data == null) return false;
+        Iterator<String> keys = data.keys();
+        while (keys.hasNext()) {
+            String key = keys.next();
+            Object value = data.opt(key);
+            boolean valid = switch (group + "." + key) {
+                case "screen_appearance.accent" -> range(value, 0, 2);
+                case "screen_appearance.large", "gva_widget.compact", "updates.previews" -> value instanceof Boolean;
+                case "gva_widget.title" -> value instanceof String text && text.length() <= 64;
+                case "gva_widget.title_sp" -> range(value, 16, 36);
+                case "gva_widget.font_sp" -> range(value, 16, 28);
+                case "gva_widget.theme", "gva_widget.shortcut" -> range(value, 0, 3);
+                case "gva_widget.opacity" -> range(value, -1, 100);
+                case "gva_widget.radius" -> range(value, -1, 40);
+                default -> false;
+            };
+            if (!valid) return false;
+        }
+        return true;
+    }
+
+    private static boolean validFavorites(Object value) {
+        if (!(value instanceof String text) || text.length() > 160000) return false;
+        try {
+            JSONArray list = new JSONArray(text);
+            if (list.length() > 50) return false;
+            for (int i = 0; i < list.length(); i++) {
+                if (!(list.opt(i) instanceof String phrase) || phrase.trim().isEmpty() || phrase.length() > 512)
+                    return false;
+            }
+            return true;
+        } catch (org.json.JSONException invalid) {
+            return false;
+        }
+    }
+
     private static boolean validSettings(JSONObject settings) {
         if (settings == null) {
             return false;
@@ -74,7 +121,13 @@ public final class BackupCodec {
                 continue;
             }
             Object value = settings.opt(key);
-            if (key.equals("disabled_functions")) {
+            if (key.equals("favorite_phrases")) {
+                if (!validFavorites(value)) return false;
+            } else if (key.equals("cloud_color") || key.equals("cloud_position")) {
+                if (!range(value, 0, 2)) return false;
+            } else if (key.equals("cloud_opacity")) {
+                if (!range(value, 40, 100)) return false;
+            } else if (key.equals("disabled_functions")) {
                 if (!(value instanceof JSONArray)) {
                     return false;
                 }
@@ -93,7 +146,7 @@ public final class BackupCodec {
                     return false;
                 }
             } else if (key.equals("wake_phrase") || key.equals("other_audio_mode")
-                    || key.equals("last_result") || key.equals("car_model")
+                    || key.equals("car_model")
                     || key.equals("module_order") || key.startsWith("default_app_")) {
                 if (!(value instanceof String)) {
                     return false;

@@ -35,9 +35,11 @@ public final class UserLibrary {
     }
 
     private final File dir;
+    private final Context app;
 
     public UserLibrary(Context context) {
-        dir = new File(context.getApplicationContext().getFilesDir(), "library");
+        app = context.getApplicationContext();
+        dir = new File(app.getFilesDir(), "library");
         if (!dir.exists()) {
             dir.mkdirs();
         }
@@ -211,7 +213,10 @@ public final class UserLibrary {
                     prefs.put(entry.getKey(), value);
                 }
             }
-            root.put("settings", prefs);
+            root.put("settings", BackupCodec.allowedSettings(prefs));
+            for (String group : BackupCodec.GROUPS) {
+                root.put(group, new JSONObject(app.getSharedPreferences(group, Context.MODE_PRIVATE).getAll()));
+            }
             root.put("scripts", readArray("scripts.json"));
             root.put("shortcuts", readArray("shortcuts.json"));
             root.put("bookmarks", readArray("bookmarks.json"));
@@ -223,7 +228,11 @@ public final class UserLibrary {
     }
 
     public boolean importAll(SettingsStore settings, JSONObject root) {
-        return BackupImport.apply(dir, BackupImport.sharedPreferences(settings.raw()), root);
+        java.util.Map<String, BackupImport.Preferences> groups = new java.util.LinkedHashMap<>();
+        for (String group : BackupCodec.GROUPS) {
+            groups.put(group, BackupImport.sharedPreferences(app.getSharedPreferences(group, Context.MODE_PRIVATE)));
+        }
+        return BackupImport.apply(dir, BackupImport.sharedPreferences(settings.raw()), root, groups);
     }
 
     private JSONArray readArray(String name) {

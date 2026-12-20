@@ -98,4 +98,31 @@ public class BackupCodecTest {
         root.put("settings", new JSONObject().put("island_scale_percent", "large"));
         Assert.assertFalse(BackupCodec.valid(root));
     }
+
+    @Test public void extendedPreferencesAreStrictlyTyped() throws Exception {
+        JSONObject settings = new JSONObject().put("cloud_animate", true).put("cloud_position", 2)
+                .put("cloud_opacity", 40).put("favorite_phrases", "[\"Температура\"]");
+        JSONObject widget = new JSONObject().put("theme", 3).put("opacity", -1).put("compact", false);
+        JSONObject root = new JSONObject().put("format", BackupCodec.FORMAT).put("version", 1)
+                .put("settings", settings).put("gva_widget", widget)
+                .put("screen_appearance", new JSONObject().put("accent", 2).put("large", true))
+                .put("updates", new JSONObject().put("previews", true));
+        Assert.assertTrue(BackupCodec.valid(root));
+        widget.put("theme", 4);
+        Assert.assertFalse(BackupCodec.valid(root));
+        widget.put("theme", 2).put("shortcut", "1");
+        Assert.assertFalse(BackupCodec.valid(root));
+        widget.remove("shortcut");
+        settings.put("cloud_position", 3);
+        Assert.assertFalse(BackupCodec.valid(root));
+        settings.put("cloud_position", 0).put("favorite_phrases", "[1]");
+        Assert.assertFalse(BackupCodec.valid(root));
+    }
+
+    @Test public void localConsentAndLastReplyCannotBeRestoredFromFile() throws Exception {
+        JSONObject settings = new JSONObject().put("last_result", "private").put("history", "secret")
+                .put("widgetReply", true).put("remember", true).put("measure", true).put("wake_enabled", true);
+        Assert.assertEquals(1, BackupCodec.allowedSettings(settings).length());
+        Assert.assertTrue(BackupCodec.allowedSettings(settings).getBoolean("wake_enabled"));
+    }
 }

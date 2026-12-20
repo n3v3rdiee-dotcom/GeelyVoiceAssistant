@@ -32,6 +32,7 @@ public final class ListeningActivity extends Activity {
         }
     };
     private boolean receiverRegistered;
+    private android.animation.ObjectAnimator pulse;
     private final Runnable watchSession = new Runnable() {
         @Override
         public void run() {
@@ -83,6 +84,7 @@ public final class ListeningActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (pulse != null) pulse.cancel();
         getWindow().getDecorView().removeCallbacks(watchSession);
         if (receiverRegistered) {
             unregisterReceiver(stopReceiver);
@@ -112,7 +114,14 @@ public final class ListeningActivity extends Activity {
         window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
         window.addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL);
         window.setLayout(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT);
-        window.setGravity(Gravity.CENTER);
+        int position = new SettingsStore(this).raw().getInt("cloud_position", 0);
+        window.setGravity(position == 0 ? Gravity.CENTER : Gravity.CENTER_HORIZONTAL
+                | (position == 1 ? Gravity.TOP : Gravity.BOTTOM));
+        if (position != 0) {
+            WindowManager.LayoutParams params = window.getAttributes();
+            params.y = Graphite.dp(this, position == 1 ? 56 : 144);
+            window.setAttributes(params);
+        }
         window.setStatusBarColor(Color.TRANSPARENT);
         window.setNavigationBarColor(Color.TRANSPARENT);
         window.setWindowAnimations(0);
@@ -136,8 +145,15 @@ public final class ListeningActivity extends Activity {
         pill.setOrientation(LinearLayout.HORIZONTAL);
         pill.setGravity(Gravity.CENTER_VERTICAL);
         GradientDrawable background = new GradientDrawable();
-        background.setColor(0xFF262626);
-        background.setCornerRadius(scaledDp(22, scale));
+        android.content.SharedPreferences prefs = new SettingsStore(this).raw();
+        int color = switch (prefs.getInt("cloud_color", 0)) {
+            case 1 -> 0xFF153958;
+            case 2 -> 0xFF10493F;
+            default -> 0xFF262626;
+        };
+        int opacity = Math.min(100, Math.max(40, prefs.getInt("cloud_opacity", 100)));
+        background.setColor((color & 0xFFFFFF) | ((opacity * 255 / 100) << 24));
+        background.setCornerRadius(scaledDp(prefs.getBoolean("cloud_square", false) ? 6 : 22, scale));
         pill.setBackground(background);
         int padH = scaledDp(14, scale);
         int padV = scaledDp(10, scale);
@@ -151,7 +167,21 @@ public final class ListeningActivity extends Activity {
         int size = scaledDp(12, scale);
         LinearLayout.LayoutParams dotParams = new LinearLayout.LayoutParams(size, size);
         dotParams.setMarginEnd(scaledDp(8, scale));
-        pill.addView(dot, dotParams);
+        if (prefs.getBoolean("cloud_animate", false) && android.animation.ValueAnimator.areAnimatorsEnabled()) {
+            android.widget.ImageView mic = new android.widget.ImageView(this);
+            mic.setImageResource(R.drawable.voice_widget_mic);
+            mic.setColorFilter(0xFF69F0AE);
+            dotParams.width = scaledDp(20, scale);
+            dotParams.height = dotParams.width;
+            pill.addView(mic, dotParams);
+            pulse = android.animation.ObjectAnimator.ofFloat(mic, View.ALPHA, 1f, 0.35f);
+            pulse.setDuration(600);
+            pulse.setRepeatCount(android.animation.ValueAnimator.INFINITE);
+            pulse.setRepeatMode(android.animation.ValueAnimator.REVERSE);
+            pulse.start();
+        } else {
+            pill.addView(dot, dotParams);
+        }
         pill.addView(Graphite.text(this, getString(R.string.listening), 16f * scale / 100f, Graphite.TEXT, true));
         root.addView(pill);
         return root;

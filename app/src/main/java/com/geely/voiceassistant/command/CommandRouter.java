@@ -109,15 +109,17 @@ public final class CommandRouter {
     public ChainOutcome execute(String utterance) {
         List<String> commands = PhraseSplit.split(utterance);
         if (commands.isEmpty()) {
-            return new ChainOutcome("Ничего не услышал", false);
+            return new ChainOutcome("Ничего не услышал", false, false);
         }
         StringBuilder spoken = new StringBuilder();
         boolean recognized = false;
+        boolean successful = true;
         for (int i = 0; i < commands.size(); i++) {
             if (cancelled()) {
                 break;
             }
             CommandResult result = route(commands.get(i), false);
+            successful &= result.ok;
             if (result.handled && !"Команда не распознана".equals(result.speech)) {
                 recognized = true;
             }
@@ -143,14 +145,17 @@ public final class CommandRouter {
                 }
             }
         }
-        return new ChainOutcome(spoken.toString(), recognized);
+        return new ChainOutcome(spoken.toString(), recognized, successful);
     }
 
     public static final class ChainOutcome {
         public final String reply;
         public final boolean recognized;
 
-        ChainOutcome(String reply, boolean recognized) {
+        public final boolean successful;
+
+        ChainOutcome(String reply, boolean recognized, boolean successful) {
+            this.successful = successful;
             this.reply = reply == null ? "" : reply;
             this.recognized = recognized;
         }

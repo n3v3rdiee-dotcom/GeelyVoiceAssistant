@@ -1,6 +1,7 @@
 """Feed recorded Russian speech through a local Android Emulator microphone on macOS."""
 import argparse
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -39,7 +40,13 @@ def samples(names):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("avd", choices=["Geely_API_28", "Geely_API_30"])
+    parser.add_argument("--verify-recovery", action="store_true",
+                        help="Inject 35 s of digital zeros before testing speech and check capture recovery")
+    parser.add_argument("--idle-seconds", type=int, default=0,
+                        help="Leave the assistant running before the first wake phrase")
     args = parser.parse_args()
+    if args.idle_seconds < 0:
+        parser.error("--idle-seconds must be non-negative")
     config = discover(args.avd)
     adb = [str(SDK / "platform-tools/adb"), "-s", "emulator-" + config["port.serial"]]
 
@@ -52,8 +59,10 @@ def main():
     if not pid.isdigit():
         raise SystemExit("Open the assistant and enable wake listening first")
 
-    def logs():
-        return run("logcat", "-d", "--pid=" + pid, "GvaVoice:I", "GvaSessionAudio:I", "*:S")
+    def logs(since):
+        # Bound each assertion to this run. Long idle periods can rotate older logcat entries.
+        return run("logcat", "-d", "-T", since, "--pid=" + pid,
+                   "GvaVoice:I", "GvaMic:I", "GvaSessionAudio:I", "*:S")
 
     with tempfile.TemporaryDirectory() as tmp:
         result = protoc.main(["protoc", "-I" + str(SDK / "emulator/lib"),
@@ -68,31 +77,55 @@ def main():
 
     fmt = AudioFormat(samplingRate=16000, format=AudioFormat.AUD_FMT_S16)
     metadata = (("authorization", "Bearer " + config["grpc.token"]),)
+
+    def inject(data, timeout=25):
+        packets = (AudioPacket(format=fmt, audio=bytes(data[i:i+1600]))
+                   for i in range(0, len(data), 1600))
+        with grpc.insecure_channel("127.0.0.1:" + str(int(config["grpc.port"]))) as channel:
+            stub = EmulatorControllerStub(channel)
+            stub.injectAudio(packets, metadata=metadata, timeout=timeout)
+
+    def signal_count(log):
+        return re.findall(r"signalBuffers=(\d+)", log)
+
+    if args.verify_recovery:
+        since = run("shell", "date", "+%s.%N")
+        inject(bytes(35 * 16000 * 2), timeout=55)
+        after = logs(since)
+        marker = "reopening idle microphone: ZERO_PCM"
+        if after.count(marker) != 1 or "recording state=3" not in after.partition(marker)[2]:
+            raise SystemExit("Expected one automatic microphone reopen during digital silence")
+        if "session start source=" in after:
+            raise SystemExit("Unexpected listening session during silence")
+        if run("shell", "pidof", PACKAGE) != pid:
+            raise SystemExit("Assistant restarted during recovery")
+        print(args.avd, "digital silence recovery PASS", "pid", pid)
+    if args.idle_seconds:
+        print(args.avd, "idle seconds", args.idle_seconds, "pid", pid)
+        time.sleep(args.idle_seconds)
     cases = [
         (("privet-dzhilli", "kakaya-temperatura"), "какая температура"),
         (("privet-dzhilli", "vyklyuchi-konditsioner"), "выключи кондиционер"),
         (("privet-i-konditsioner",), "включи кондиционер"),
     ]
     for names, expected in cases:
-        before = logs()
-        data = samples(names)
-        packets = (AudioPacket(format=fmt, audio=bytes(data[i:i+1600]))
-                   for i in range(0, len(data), 1600))
-        with grpc.insecure_channel("127.0.0.1:" + str(int(config["grpc.port"]))) as channel:
-            stub = EmulatorControllerStub(channel)
-            stub.injectAudio(packets, metadata=metadata, timeout=25)
+        since = run("shell", "date", "+%s.%N")
+        inject(samples(names))
         for _ in range(20):
             time.sleep(0.25)
-            current = logs()
-            if current.count("session end") > before.count("session end"):
+            current = logs(since)
+            if "session end" in current and "other audio restored" in current:
                 break
         for marker in ("session start source=wake", "reply notification", "session end",
                        "other audio restored"):
-            if current.count(marker) - before.count(marker) != 1:
+            if current.count(marker) != 1:
+                signal = signal_count(current)
+                if len(signal) > 1 and signal[0] == signal[-1]:
+                    raise SystemExit(f"{args.avd} {names}: no nonzero microphone samples during injection")
                 raise SystemExit(f"{args.avd} {names} failed at {marker}")
         if "wake heard:" in current:
             marker = "GvaVoice: heard: " + expected
-            if current.count(marker) - before.count(marker) != 1:
+            if current.count(marker) != 1:
                 raise SystemExit(f"{args.avd} did not recognize {expected}")
         if run("shell", "pidof", PACKAGE) != pid:
             raise SystemExit("Assistant restarted during test")

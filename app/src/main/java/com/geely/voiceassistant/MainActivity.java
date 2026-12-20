@@ -120,7 +120,7 @@ public final class MainActivity extends Activity {
         quickLink(shortcuts, "Журнал", "Отчёт о проблеме", "diagnostics");
 
         LinearLayout car = card(page, "Модель автомобиля", null);
-        carModel = new Spinner(this);        carModel = new Spinner(this);
+        carModel = new Spinner(this);
         carModel.setAdapter(carModelAdapter());
         carModel.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
             @Override
@@ -144,6 +144,8 @@ public final class MainActivity extends Activity {
         bindCarModel();
 
         LinearLayout app = group(page, "Приложение");
+        app.addView(menuRow("Мои команды", "Избранное, история и статистика", () -> openSection("usage")));
+        app.addView(menuRow("Быстрая настройка", "Разрешения, автомобиль и микрофон", () -> openSection("setup")));
         app.addView(menuRow("Настройки", "Голос, разрешения, журнал и резервная копия",
                 () -> startActivity(new Intent(this, SettingsActivity.class))));
         app.addView(menuRow("Диагностика микрофона", "Проверка записи и распознавания",
@@ -156,7 +158,13 @@ public final class MainActivity extends Activity {
         modules = new LinearLayout(this);
         modules.setOrientation(LinearLayout.VERTICAL);
         page.addView(modules);
-        requestNeeded();
+        if (!getSharedPreferences("setup", MODE_PRIVATE).getBoolean("seen", false)
+                && settings.raw().getAll().isEmpty()) {
+            openSection("setup");
+        } else {
+            requestNeeded();
+        }
+        getSharedPreferences("setup", MODE_PRIVATE).edit().putBoolean("seen", true).apply();
     }
 
     @Override
@@ -344,7 +352,7 @@ public final class MainActivity extends Activity {
         };
     }
 
-    private static int carModelPosition(String model) {
+    static int carModelPosition(String model) {
         if ("preface".equals(model)) {
             return 1;
         }
@@ -357,7 +365,7 @@ public final class MainActivity extends Activity {
         return 0;
     }
 
-    private static String carModelId(int position) {
+    static String carModelId(int position) {
         if (position == 1) {
             return "preface";
         }

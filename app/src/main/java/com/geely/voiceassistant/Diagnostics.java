@@ -1,6 +1,7 @@
 package com.geely.voiceassistant;
 
 import android.app.Application;
+import android.content.Context;
 import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Build;
@@ -23,7 +24,7 @@ import java.util.function.Consumer;
 public final class Diagnostics {
     public enum Event {
         LOG_ON, LOG_OFF, LOG_EXPIRED, PROCESS_START, SERVICE_CREATED, SERVICE_STOPPED, START_BLOCKED,
-        FOREGROUND_BLOCKED, MIC_PERMISSION_MISSING, MIC_STARTED, MIC_STOPPED, MIC_ERROR,
+        FOREGROUND_BLOCKED, MIC_PERMISSION_MISSING, MIC_STARTED, MIC_STOPPED, MIC_ERROR, MIC_ZERO_PCM, MIC_EMPTY_READS, MIC_SIGNAL_RETURNED,
         WAKE_PAUSED_CALL, WAKE_PAUSED_RECORDER, WAKE_PAUSED_PASSENGER, WAKE_AVAILABLE, MIC_SILENCED,
         ENGINE_READY, ENGINE_ERROR, WORKER_ERROR, WORKER_STOPPED,
         WAKE_PREVIEW, WAKE_CONFIRMED, WAKE_REJECTED, BUTTON_START, DEBUG_START,
@@ -217,6 +218,23 @@ public final class Diagnostics {
         for (File report : reports) Files.deleteIfExists(report.toPath());
     }
 
+    static String details(Context context) {
+        SettingsStore settings = new SettingsStore(context);
+        AssistantState.Snapshot state = AssistantState.snapshot();
+        StringBuilder text = new StringBuilder("Прошивка — ").append(Build.DISPLAY)
+                .append("\nАрхитектура — ").append(String.join(", ", Build.SUPPORTED_ABIS))
+                .append("\nСлужба — ").append(state.foreground ? "активна" : "в фоне или остановлена")
+                .append(" · запись — ").append(state.recording ? "да" : "нет")
+                .append(" · распознавание — ").append(state.engineReady ? "готово" : "не готово")
+                .append(" · голосовой поток — ").append(state.workerAlive ? "работает" : "остановлен")
+                .append(" · ошибка — ").append(state.error.isEmpty() ? "нет" : "есть")
+                .append("\nАктивные модули");
+        for (String id : SettingsStore.MODULE_IDS) if (settings.moduleEnabled(id)) text.append(" ").append(id);
+        Usage usage = new Usage(context);
+        if (usage.enabled("measure")) text.append("\n").append(usage.summary());
+        return text.toString();
+    }
+
     private static void writeReport(OutputStream out) throws IOException {
         SettingsStore settings = new SettingsStore(app);
         AssistantState.Snapshot state = AssistantState.snapshot();
@@ -231,7 +249,7 @@ public final class Diagnostics {
         for (AppAccess item : AppAccess.values()) {
             access.append(' ').append(item.name()).append('=').append(item.status(app));
         }
-        header += access + "\n\nEvents (UTC)\n";
+        header += access + "\n" + details(app) + "\n\nEvents (UTC)\n";
         out.write(header.getBytes(StandardCharsets.UTF_8));
         journal.copyTo(out);
     }

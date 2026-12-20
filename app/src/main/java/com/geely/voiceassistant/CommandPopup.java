@@ -19,12 +19,11 @@ final class CommandPopup {
             return;
         }
         Context app = context.getApplicationContext();
-        String message = app.getString(R.string.notification_command_starting) + ": " + text;
         MAIN.post(() -> {
             if (current != null) {
                 current.cancel();
             }
-            current = Toast.makeText(app, message, Toast.LENGTH_LONG);
+            current = Toast.makeText(app, text, Toast.LENGTH_LONG);
             current.show();
         });
     }

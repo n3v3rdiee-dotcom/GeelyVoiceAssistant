@@ -21,6 +21,7 @@ public final class MicCapture {
     private int lastRead;
     private int lastRecordingState = AudioRecord.RECORDSTATE_STOPPED;
     private int zeroBuffers;
+    private long signalBuffers;
     private boolean failed;
     private String failure = "";
     private MicLevel lastLevel = new MicLevel(0, 0, true);
@@ -119,6 +120,8 @@ public final class MicCapture {
         }
         if (lastLevel.zero) {
             zeroBuffers++;
+        } else if (read > 0) {
+            signalBuffers++;
         }
         return read;
     }
@@ -198,6 +201,7 @@ public final class MicCapture {
                 + " clipped=" + lastStats.clipped
                 + " zeroCross=" + lastStats.zeroCross
                 + " zeroBuffers=" + zeroBuffers
+                + " signalBuffers=" + signalBuffers
                 + " partial=" + (partial == null ? "" : partial)
                 + " wakeMatch=" + wakeMatch;
     }

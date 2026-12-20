@@ -19,6 +19,26 @@ import com.geely.voiceassistant.store.SettingsStore;
 
 /** Atlas home card. The widget only paints state and never opens the microphone. */
 public class VoiceWidgetProvider extends AppWidgetProvider {
+    private static String reply = "";
+    private static long expires;
+
+    // Called on the main thread. No reply is stored in widget preferences.
+    public static void showReply(Context context, String text) {
+        reply = text;
+        long deadline = android.os.SystemClock.elapsedRealtime() + 8000;
+        expires = deadline;
+        Context app = context.getApplicationContext();
+        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
+            if (expires == deadline) clearReply(app);
+        }, 8000);
+    }
+
+    public static void clearReply(Context context) {
+        expires = 0;
+        reply = "";
+        refresh(context);
+    }
+
     @Override
     public void onUpdate(Context context, AppWidgetManager manager, int[] widgetIds) {
         refresh(context);
@@ -173,7 +193,10 @@ public class VoiceWidgetProvider extends AppWidgetProvider {
         if (!settings.assistantEnabled()) {
             return "Помощник недоступен";
         }
-        return AssistantState.snapshot().widgetLine(settings.wakeEnabled(), settings.wakePhrase());
+        AssistantState.Snapshot state = AssistantState.snapshot();
+        if (!state.listening && state.engineReady && state.recording && state.workerAlive && !reply.isEmpty()
+                && android.os.SystemClock.elapsedRealtime() < expires) return reply;
+        return state.widgetLine(settings.wakeEnabled(), settings.wakePhrase());
     }
 
     private static int optionDp(Bundle options, String key, int fallback) {

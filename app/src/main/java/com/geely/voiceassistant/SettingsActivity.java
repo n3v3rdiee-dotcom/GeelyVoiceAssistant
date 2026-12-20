@@ -59,6 +59,7 @@ public final class SettingsActivity extends Activity {
     private int speechProbeGeneration;
     private int healthGeneration;
     private boolean healthNeedsRefresh;
+    private boolean refreshPersonalPage;
     private TextView journalInfo;
     private Switch logging;
     private final Runnable refreshJournal = this::refreshJournal;
@@ -102,6 +103,7 @@ public final class SettingsActivity extends Activity {
 
     @Override protected void onPause() {
         healthNeedsRefresh = "health".equals(section);
+        refreshPersonalPage = "setup".equals(section) || "usage".equals(section);
         if (journalInfo != null) journalInfo.removeCallbacks(refreshJournal);
         super.onPause();
     }
@@ -144,6 +146,10 @@ public final class SettingsActivity extends Activity {
     protected void onResume() {
         super.onResume();
         if ("diagnostics".equals(section)) refreshJournal();
+        if (refreshPersonalPage) {
+            refreshPersonalPage = false;
+            showSection(section);
+        }
         if ("health".equals(section) && healthNeedsRefresh) {
             healthNeedsRefresh = false;
             showHealth();
@@ -222,7 +228,13 @@ public final class SettingsActivity extends Activity {
         if (!"speech".equals(id)) {
             stopSpeechProbe();
         }
-        if ("about".equals(id)) {
+        if ("setup".equals(id)) {
+            showSetup();
+        } else if ("usage".equals(id)) {
+            showUsage();
+        } else if ("history".equals(id)) {
+            showHistory();
+        } else if ("about".equals(id)) {
             showAbout();
         } else if ("guide".equals(id)) {
             showGuide();
@@ -362,13 +374,142 @@ public final class SettingsActivity extends Activity {
         Toast.makeText(this, "Ссылка скопирована", Toast.LENGTH_SHORT).show();
     }
 
+    private void confirm(String title, String message, String action, Runnable confirmed) {
+        showDialogBox(new AlertDialog.Builder(this).setTitle(title).setMessage(message)
+                .setNegativeButton("Отмена", null)
+                .setPositiveButton(action, (dialog, which) -> confirmed.run()));
+    }
+
+    private void showSetup() {
+        LinearLayout page = page("Быстрая настройка");
+        boolean granted = AppAccess.MIC.status(this) == AppAccess.Status.GRANTED;
+        LinearLayout access = card(page, "1. Доступ к микрофону",
+                granted ? "Микрофон разрешён. Дополнительные доступы можно выдать по необходимости."
+                        : "Разрешите запись звука, чтобы пользоваться голосовыми командами.");
+        access.addView(button("Открыть разрешения", v -> openChild("permissions")), top(8));
+        LinearLayout car = card(page, "2. Автомобиль", "Выберите профиль своего автомобиля.");
+        car.addView(choice(new String[]{"Atlas", "Preface", "Monjaro", "Другая"},
+                MainActivity.carModelPosition(settings.carModel()),
+                index -> settings.setCarModel(MainActivity.carModelId(index))), top(8));
+        LinearLayout test = card(page, "3. Проверка голоса", settings.wakeEnabled()
+                ? "После проверки скажите «" + settings.wakePhrase() + "», затем «Какая температура?»."
+                : "Голосовая активация выключена. Для команды нажмите «Говорить» на главном экране.");
+        if (granted) test.addView(button("Проверить микрофон",
+                v -> startActivity(new Intent(this, MicAsrDiagnosticActivity.class))), top(8));
+        test.addView(button("Проверить систему и ECarX", v -> openChild("health")), top(8));
+        page.addView(button("Завершить настройку", v -> finish()), top(10));
+    }
+
+    private org.json.JSONArray favorites() {
+        return UsageData.list(settings.raw().getString("favorite_phrases", "[]"));
+    }
+
+    private void favorite(String phrase) {
+        org.json.JSONArray previous = favorites();
+        int count = previous.length();
+        org.json.JSONArray next = UsageData.toggle(previous, phrase);
+        if (count != next.length()) {
+            settings.raw().edit().putString("favorite_phrases", next.toString()).apply();
+        }
+        String message = next.length() > count ? "Добавлено в избранное"
+                : next.length() < count ? "Удалено из избранного" : "В избранном уже 50 фраз";
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
+    }
+
+    private void showUsage() {
+        Usage usage = new Usage(this);
+        LinearLayout page = page("Мои команды");
+        LinearLayout saved = card(page, "Избранное", "Фразы для подсказки. Нажатие не выполняет команду.");
+        org.json.JSONArray phrases = favorites();
+        saved.addView(button("Выбрать из справочника", v -> openChild("guide")), top(6));
+        for (int i = 0; i < phrases.length(); i++) {
+            String phrase = phrases.optString(i);
+            saved.addView(button("★  " + phrase, v -> confirm("Убрать фразу из избранного?",
+                    "Фраза останется доступной для распознавания.", "Убрать", () -> {
+                        favorite(phrase);
+                        showUsage();
+                    })), top(6));
+        }
+        LinearLayout history = card(page, "История команд",
+                "До 50 последних фраз и ответов на этом устройстве. Могут содержать личные данные. Аудио не сохраняется.");
+        history.addView(toggle("Сохранять историю", usage.enabled("remember"),
+                checked -> usage.enable("remember", checked)));
+        history.addView(button("Открыть историю", v -> openChild("history")), top(6));
+        LinearLayout stats = card(page, "Статистика и время", usage.summary());
+        stats.addView(toggle("Собирать статистику", usage.enabled("measure"),
+                checked -> usage.enable("measure", checked)));
+        stats.addView(hint("Подготовка — от начала сеанса до готовности слушать. Время до текста включает речь и паузы. "
+                + "Выполнение измеряется до получения ответа без озвучивания. Значения до текста и выполнения усреднены по фразам."));
+        stats.addView(button("Обновить показатели", v -> showUsage()), top(6));
+        stats.addView(button("Сбросить статистику", v -> confirm("Сбросить статистику?",
+                "Счётчики и замеры будут удалены.", "Сбросить", () -> {
+                    usage.clear("stats");
+                    showUsage();
+                })), top(6));
+        LinearLayout widget = card(page, "Ответ на виджете", "Ответ будет виден пассажирам. Через 8 секунд вернётся обычный статус.");
+        widget.addView(toggle("Показывать последний ответ", usage.enabled("widgetReply"), checked -> {
+            usage.enable("widgetReply", checked);
+            if (!checked) VoiceWidgetProvider.clearReply(this);
+        }));
+    }
+
+    private void showHistory() {
+        Usage usage = new Usage(this);
+        LinearLayout page = page("История команд");
+        org.json.JSONArray items = usage.history();
+        if (items.length() == 0) {
+            page.addView(hint(usage.enabled("remember") ? "Здесь появятся следующие команды."
+                    : "Запись выключена. Включите её в разделе «Мои команды»."));
+            return;
+        }
+        page.addView(button("Очистить историю", v -> confirm("Удалить все записи?",
+                "Последний ответ также будет удалён. Избранное и статистика сохранятся.", "Очистить", () -> {
+                    usage.clear("history");
+                    settings.setLastResult("");
+                    VoiceWidgetProvider.clearReply(this);
+                    showHistory();
+                })), top(8));
+        java.text.DateFormat format = java.text.DateFormat.getDateTimeInstance(
+                java.text.DateFormat.SHORT, java.text.DateFormat.MEDIUM);
+        for (int i = 0; i < items.length(); i++) {
+            JSONObject item = items.optJSONObject(i);
+            if (item == null) continue;
+            String phrase = item.optString("text");
+            String detail = format.format(new java.util.Date(item.optLong("time"))) + " · " + item.optString("result")
+                    + "\nДо текста " + item.optLong("listen") + " мс · выполнение " + item.optLong("route") + " мс";
+            LinearLayout row = card(page, phrase, detail);
+            row.addView(label(item.optString("reply")));
+            if (!phrase.isEmpty()) row.addView(favoriteButton(phrase), top(6));
+        }
+    }
+
+    private TextView favoriteButton(String phrase) {
+        TextView item = button("", null);
+        Runnable draw = () -> {
+            org.json.JSONArray saved = favorites();
+            boolean found = false;
+            for (int i = 0; i < saved.length(); i++) {
+                if (UsageData.clip(phrase).equalsIgnoreCase(saved.optString(i))) found = true;
+            }
+            String title = "history".equals(section) ? (found ? "Убрать из избранного" : "В избранное") : phrase;
+            item.setText(String.format(Locale.ROOT, "%s  %s", found ? "★" : "☆", title));
+        };
+        draw.run();
+        item.setOnClickListener(v -> {
+            favorite(phrase);
+            if ("history".equals(section)) showHistory();
+            else draw.run();
+        });
+        return item;
+    }
+
     private void showGuide() {
         LinearLayout page = page("Что я умею");
         String help = !settings.assistantEnabled() ? "Помощник выключен. Включите его на главном экране."
                 : settings.wakeEnabled() ? "Скажите «" + settings.wakePhrase() + "», затем команду."
                 : "Нажмите «Говорить» на главном экране и произнесите команду.";
         page.addView(hint(help + " Здесь показаны примеры включённых функций для выбранной модели. "
-                + "Нажатие на раздел только раскрывает список."));
+                + "Нажмите на фразу, чтобы добавить её в избранное или убрать из него. Команда не выполняется."));
         EditText search = field("", "Поиск по командам и разделам");
         search.setSingleLine();
         search.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
@@ -413,12 +554,13 @@ public final class SettingsActivity extends Activity {
             heading.setMinHeight(dp(48));
             block.setPadding(dp(16), dp(4), dp(16), dp(4));
             block.addView(heading);
-            TextView examples = Graphite.text(this, "«" + String.join("»\n«", phrases) + "»",
-                    15, Graphite.TEXT, false);
-            examples.setLineSpacing(dp(8), 1);
-            examples.setPadding(0, dp(6), 0, dp(12));
+            LinearLayout examples = new LinearLayout(this);
+            examples.setOrientation(LinearLayout.VERTICAL);
             block.addView(examples);
             java.util.function.Consumer<Boolean> expand = open -> {
+                if (open && examples.getChildCount() == 0) {
+                    for (String phrase : phrases) examples.addView(favoriteButton(phrase), top(4));
+                }
                 examples.setVisibility(open ? View.VISIBLE : View.GONE);
                 heading.setText(getString(R.string.guide_category, open ? "−" : "+", title, phrases.size()));
             };
@@ -623,6 +765,26 @@ public final class SettingsActivity extends Activity {
                 "Размер плавающего облака, когда карточка виджета не на экране. 100 — текущий размер.");
         cloud.addView(seek("Размер облака, %", settings.islandScalePercent(), 100, 200,
                 settings::setIslandScalePercent));
+        android.content.SharedPreferences prefs = settings.raw();
+        cloud.addView(label("Положение"));
+        cloud.addView(choice(new String[]{"Центр", "Сверху", "Снизу"}, prefs.getInt("cloud_position", 0),
+                n -> prefs.edit().putInt("cloud_position", n).apply()), top(6));
+        cloud.addView(label("Цвет фона"));
+        cloud.addView(choice(new String[]{"Графит", "Синий", "Мята"}, prefs.getInt("cloud_color", 0),
+                n -> prefs.edit().putInt("cloud_color", n).apply()), top(6));
+        cloud.addView(seek("Непрозрачность, %", prefs.getInt("cloud_opacity", 100), 40, 100,
+                n -> prefs.edit().putInt("cloud_opacity", n).apply()));
+        cloud.addView(toggle("Прямоугольное облако", prefs.getBoolean("cloud_square", false),
+                on -> prefs.edit().putBoolean("cloud_square", on).apply()));
+        cloud.addView(toggle("Пульсирующий микрофон", prefs.getBoolean("cloud_animate", false),
+                on -> prefs.edit().putBoolean("cloud_animate", on).apply()));
+        cloud.addView(hint("Если системные анимации отключены, при прослушивании останется статичный индикатор."));
+        cloud.addView(button("Сбросить настройки облака", v -> confirm("Сбросить настройки облака?",
+                "Вернутся графитовый фон, обычный размер и положение по центру.", "Сбросить", () -> {
+                    prefs.edit().remove("cloud_position").remove("cloud_color").remove("cloud_opacity")
+                            .remove("cloud_square").remove("cloud_animate").remove("island_scale_percent").apply();
+                    showAppearance();
+                })), top(8));
     }
 
     private void showPermissions() {
@@ -738,7 +900,7 @@ public final class SettingsActivity extends Activity {
         log.addView(hint("До 512 КБ на устройстве. Старые события удаляются автоматически. "
                 + "Аудио, текст команд, ответы, контакты и адреса не записываются."));
         LinearLayout report = card(page, "Отчёт для поддержки",
-                "В TXT входят время событий, версии приложения и Android, модель автомобиля, состояние помощника и разрешений. "
+                "В TXT входят события и ошибки, версии ПО и прошивки, модель автомобиля, модули, разрешения и состояние служб. При включённой статистике добавляются счётчики и замеры. "
                 + "Прикрепите файл к сообщению и укажите примерное время сбоя. Отправка только вручную.");
         report.addView(button("Сохранить TXT", v -> Diagnostics.whenNotEmpty(this::saveJournal)), top(8));
         report.addView(button("Сообщить о проблеме", v -> shareJournal()), top(8));
@@ -779,7 +941,7 @@ public final class SettingsActivity extends Activity {
         String info = "GeelyVoiceAssistant " + BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE
                 + ") " + BuildConfig.BUILD_TYPE + "\nAndroid " + Build.VERSION.RELEASE
                 + " (API " + Build.VERSION.SDK_INT + ")\n" + Build.MANUFACTURER + " " + Build.MODEL
-                + "\nПрофиль автомобиля — " + settings.carModel();
+                + "\nПрофиль автомобиля — " + settings.carModel() + "\n" + Diagnostics.details(this);
         getSystemService(android.content.ClipboardManager.class)
                 .setPrimaryClip(android.content.ClipData.newPlainText("GeelyVoiceAssistant", info));
         Toast.makeText(this, "Сведения скопированы", Toast.LENGTH_SHORT).show();
@@ -817,7 +979,7 @@ public final class SettingsActivity extends Activity {
     private void showBackup() {
         LinearLayout page = page("Резервная копия");
         LinearLayout card = card(page, "Файл",
-                "В копию входят настройки, скрипты, личные данные и привязки. Файл пишется в каталог приложения.");
+                "Копия содержит личные данные, скрипты, привязки, избранное, оформление и настройки виджета. История, статистика и разрешения на их сбор не переносятся.");
         card.addView(button("Выгрузить копию", v -> exportBackup()), top(8));
         card.addView(button("Загрузить копию", v -> confirmImportSaved()), top(8));
         card.addView(button("Загрузить копию из файла", v -> pickBackup()), top(8));

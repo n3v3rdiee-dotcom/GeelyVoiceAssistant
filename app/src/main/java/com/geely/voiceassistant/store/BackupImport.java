@@ -29,7 +29,12 @@ public final class BackupImport {
     private BackupImport() {
     }
 
-    public static synchronized boolean apply(File dir, Preferences preferences, JSONObject root) {
+    public static boolean apply(File dir, Preferences preferences, JSONObject root) {
+        return apply(dir, preferences, root, java.util.Collections.emptyMap());
+    }
+
+    static synchronized boolean apply(File dir, Preferences preferences, JSONObject root,
+                                      Map<String, Preferences> groups) {
         if (!BackupCodec.valid(root)) {
             return false;
         }
@@ -37,6 +42,7 @@ public final class BackupImport {
         Map<String, ?> previousPrefs = preferences.snapshot();
         Map<String, String> touched = new LinkedHashMap<>();
         boolean settingsTouched = false;
+        Map<String, Map<String, ?>> previousGroups = new LinkedHashMap<>();
         File staging = new File(dir, "import-staging");
         try {
             deleteTree(staging);
@@ -51,6 +57,13 @@ public final class BackupImport {
             settingsTouched = root.has("settings");
             if (settingsTouched && !preferences.replace(BackupCodec.allowedSettings(root.optJSONObject("settings")))) {
                 throw new IllegalStateException("Settings write failed");
+            }
+            for (String key : BackupCodec.GROUPS) {
+                if (!root.has(key)) continue;
+                Preferences group = groups.get(key);
+                if (group == null) throw new IllegalStateException("Missing preferences " + key);
+                previousGroups.put(key, group.snapshot());
+                if (!group.replace(root.optJSONObject(key))) throw new IllegalStateException("Cannot write " + key);
             }
             for (String key : FILES) {
                 if (!root.has(key)) {
@@ -69,6 +82,15 @@ public final class BackupImport {
             IllegalStateException rollback = new IllegalStateException("Backup rollback failed", error);
             try {
                 restoreFiles(dir, touched, rollback);
+                for (String key : previousGroups.keySet()) {
+                    try {
+                        if (!groups.get(key).restore(previousGroups.get(key))) {
+                            rollback.addSuppressed(new IllegalStateException("Cannot restore " + key));
+                        }
+                    } catch (RuntimeException failure) {
+                        rollback.addSuppressed(failure);
+                    }
+                }
                 try {
                     if (settingsTouched && !preferences.restore(previousPrefs)) {
                         rollback.addSuppressed(new IllegalStateException("Settings rollback failed"));
