@@ -19,6 +19,11 @@ final class VolumeHold {
         return temporary;
     }
 
+    // Only retry a write that never moved the level, not a later manual adjustment.
+    int retryTarget(int afterWrite, int current) {
+        return afterWrite == original && current == original ? temporary : -1;
+    }
+
     int release(int current) {
         int target = temporary >= 0 && current == temporary ? original : -1;
         temporary = -1;

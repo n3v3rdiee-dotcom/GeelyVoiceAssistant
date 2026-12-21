@@ -162,6 +162,24 @@ public final class CommandRouter {
         return null;
     }
 
+    public String conflict(String phrase, String editingId) {
+        String text = PhraseSplit.normalize(phrase);
+        if (text.isEmpty()) return "пустая фраза";
+        if (text.equals(PhraseSplit.normalize(settings.wakePhrase()))) return "фраза активации";
+        if (com.geely.voiceassistant.voice.StopListen.matches(text)) return "отмена слушания";
+        for (UserLibrary.Script script : library.scripts()) {
+            if (sameScript(text, editingId, script.id, script.phrase)) return "другой скрипт";
+        }
+        if (listed("shortcuts", text) || shortcuts.aliases().contains(text)) return "ярлык";
+        if (CommandAliases.read(settings).containsKey(text)) return "синоним";
+        String id = builtIn(text);
+        return id == null ? null : modules.get(id).title();
+    }
+
+    static boolean sameScript(String normalized, String editing, String id, String phrase) {
+        return (editing == null || !editing.equals(id)) && normalized.equals(PhraseSplit.normalize(phrase));
+    }
+
     public String aliasError(String name, String target) {
         if (!CommandAliases.single(name) || !CommandAliases.single(target) || name.equals(target))
             return "Введите две разные одиночные фразы без связок и отрицаний.";

@@ -292,7 +292,6 @@ public final class SettingsActivity extends Activity {
         check.setTextColor(ON_ACCENT);
         updates.addView(check, top(8));
         updates.addView(result, top(8));
-        updates.addView(button("Все релизы на GitHub", v -> openLink(ReleaseCheck.PAGE)), top(8));
     }
 
     private void checkUpdates(View check, Switch previews, LinearLayout result, ReleaseCheck.Version current) {
@@ -311,7 +310,7 @@ public final class SettingsActivity extends Activity {
             } catch (java.net.SocketTimeoutException timeout) {
                 error = "GitHub не ответил вовремя. Повторите проверку.";
             } catch (java.io.IOException | org.json.JSONException | RuntimeException failure) {
-                error = "Не удалось получить список версий. Проверьте интернет или откройте релизы в браузере.";
+                error = "Не удалось получить список версий. Проверьте подключение к интернету.";
             }
             ReleaseCheck release = found;
             String problem = error;
@@ -355,21 +354,63 @@ public final class SettingsActivity extends Activity {
                 }), top(8));
             }
         }
-        if (comparison > 0) {
+        if (comparison > 0 || (BuildConfig.DEBUG && comparison == 0)) {
             if (BuildConfig.DEBUG) {
                 result.addView(hint("Установлена отладочная сборка. Подпись APK на GitHub отличается."));
             }
-            result.addView(button("Скачать APK в браузере", v -> openLink(release.download)), top(8));
+            TextView status = hint("");
+            TextView action = button("Скачать APK", v -> downloadApk(release, (TextView) v, status));
+            result.addView(action, top(8));
+            result.addView(status);
         }
-        result.addView(button("Описание на GitHub", v -> openLink(ReleaseCheck.PAGE + "/tag/" + release.tag)), top(8));
         result.addView(button("Скопировать ссылку на APK", v -> copyLink(release.download)), top(8));
     }
 
-    private void openLink(String url) {
+    private void downloadApk(ReleaseCheck release, TextView button, TextView status) {
+        button.setEnabled(false);
+        status.setText(R.string.apk_loading);
+        android.content.Context app = getApplicationContext();
+        new Thread(() -> {
+            try {
+                Uri uri = ApkDownload.save(app, release, percent -> runOnUiThread(() -> {
+                    if (status.isAttachedToWindow()) status.setText(getString(R.string.apk_progress, percent));
+                }));
+                runOnUiThread(() -> {
+                    if (!button.isAttachedToWindow()) {
+                        Toast.makeText(app, R.string.apk_complete, Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    status.setText(android.os.Build.VERSION.SDK_INT >= 29
+                            ? R.string.apk_public : R.string.apk_private);
+                    if (BuildConfig.DEBUG) {
+                        button.setText(R.string.apk_complete);
+                        return;
+                    }
+                    button.setEnabled(true);
+                    button.setText(R.string.apk_install);
+                    button.setOnClickListener(v -> installApk(uri, status));
+                });
+            } catch (java.io.IOException | RuntimeException failure) {
+                runOnUiThread(() -> {
+                    button.setEnabled(true);
+                    status.setText(R.string.apk_failed);
+                });
+            }
+        }, "gva-apk").start();
+    }
+
+    private void installApk(Uri uri, TextView status) {
         try {
-            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE));
+            if (!getPackageManager().canRequestPackageInstalls()) {
+                status.setText(R.string.apk_allow);
+                startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:" + getPackageName())));
+                return;
+            }
+            startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(uri, ApkDownload.MIME)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
         } catch (android.content.ActivityNotFoundException | SecurityException failure) {
-            copyLink(url);
+            status.setText(R.string.apk_manual);
         }
     }
 
@@ -590,7 +631,7 @@ public final class SettingsActivity extends Activity {
                 })), top(6)));
     }
 
-    private static CommandRouter phraseRouter(Context context) {
+    static CommandRouter phraseRouter(Context context) {
         return new CommandRouter(context, new SettingsStore(context), new UserLibrary(context),
                 new com.geely.voiceassistant.car.CarAdapter(context));
     }
@@ -875,8 +916,39 @@ public final class SettingsActivity extends Activity {
                 settings.setOtherAudioMode(index == 1
                         ? SettingsStore.OTHER_AUDIO_PAUSE
                         : index == 2 ? SettingsStore.OTHER_AUDIO_OFF : SettingsStore.OTHER_AUDIO_DUCK)), top(8));
-        card.addView(seek("Степень приглушения музыки, %", settings.duckPercent(), 10, 90,
-                value -> settings.raw().edit().putInt("duck_percent", value).apply()));
+        View strength = seek("Степень приглушения музыки, %", settings.duckPercent(), 10, 90,
+                value -> prefs.edit().putInt("duck_percent", value).apply());
+        strength.setVisibility(settings.experimentalDuck() ? View.GONE : View.VISIBLE);
+        card.addView(toggle("Экспериментальные настройки приглушения", settings.experimentalDuck(), on -> {
+            prefs.edit().putBoolean("experimental_duck", on).apply();
+            strength.setVisibility(on ? View.GONE : View.VISIBLE);
+        }));
+        card.addView(hint("Только для режима «Приглушать». Помощник запрашивает временный аудиофокус без изменения громкости. ГУ или плеер может приглушить звук или поставить его на паузу."));
+        card.addView(strength);
+        TextView sampleStatus = hint("");
+        card.addView(button("Проверить приглушение на 3 секунды", v -> {
+            var audio = SystemHealth.activeAudio;
+            if (audio == null || AssistantService.sessionLive()
+                    || !SettingsStore.OTHER_AUDIO_DUCK.equals(settings.otherAudioMode())) {
+                sampleStatus.setText(getString(R.string.duck_unavailable));
+                return;
+            }
+            v.setEnabled(false);
+            new Thread(() -> {
+                boolean started = audio == SystemHealth.activeAudio && audio.preview(settings);
+                runOnUiThread(() -> {
+                    if (!v.isAttachedToWindow()) return;
+                    sampleStatus.setText(started ? R.string.duck_testing : R.string.duck_unavailable);
+                    v.postDelayed(() -> {
+                        v.setEnabled(true);
+                        if (started) sampleStatus.setText(getString(R.string.duck_result,
+                                com.geely.voiceassistant.voice.SessionAudio.lastFocus(),
+                                com.geely.voiceassistant.voice.SessionAudio.lastDuck()));
+                    }, started ? 3100 : 0);
+                });
+            }, "gva-preview-audio").start();
+        }), top(8));
+        card.addView(sampleStatus);
         card.addView(hint(NotificationAccess.enabled(this)
                 ? "Доступ к уведомлениям включён. Пауза музыки и команды плеера видят медиасессии."
                 : "Для управления сторонними плеерами включите доступ к уведомлениям. Для штатного радио OneOS этот доступ не требуется."));
@@ -1407,7 +1479,7 @@ public final class SettingsActivity extends Activity {
         if (SettingsStore.OTHER_AUDIO_OFF.equals(mode)) {
             return "Чужой звук не трогается";
         }
-        return "Музыка приглушается";
+        return settings.experimentalDuck() ? "Экспериментальное приглушение" : "Музыка приглушается";
     }
 
     private void reload() {

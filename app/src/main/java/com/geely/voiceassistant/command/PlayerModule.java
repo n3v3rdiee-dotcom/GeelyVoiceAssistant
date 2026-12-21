@@ -43,7 +43,7 @@ public final class PlayerModule implements CommandModule {
             return CommandResult.fail("Плеер не найден");
         }
         boolean pause = text.equals("пауза") || text.equals("останови музыку") || text.equals("поставь на паузу");
-        if (pause || text.equals("продолжи") || text.equals("играй")) {
+        if (pause || text.equals("продолжи") || text.equals("играй") || text.equals("плей") || text.equals("плэй")) {
             if (!sound.setPlayback(!pause)) return CommandResult.fail("Не удалось управлять плеером");
             return pause ? CommandResult.ok("Пауза", "Пауза") : CommandResult.ok("Продолжаю", "Играет");
         }
@@ -90,7 +90,7 @@ public final class PlayerModule implements CommandModule {
     @Override
     public List<String> vocabulary() {
         return Arrays.asList(
-                "открой плеер", "открой музыку", "пауза", "останови музыку", "поставь на паузу", "продолжи", "играй",
+                "открой плеер", "открой музыку", "пауза", "останови музыку", "поставь на паузу", "продолжи", "играй", "плей", "плэй",
                 "следующий трек", "дальше", "предыдущий трек", "громче", "тише",
                 "увеличь громкость", "уменьши громкость", "громкость сорок процентов",
                 "громкость наполовину", "выключи звук", "верни звук", "включи звук");

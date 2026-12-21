@@ -31,7 +31,7 @@ public final class Diagnostics {
         SESSION_ERROR, SESSION_END, TIMEOUT, CANCELLED, COMMAND_ERROR, NO_MATCH,
         COMMAND_OK, COMMAND_FAILED, MODULE_DISABLED, CAR, PLAYER, NAVIGATION, CALLS,
         BROWSER, YANDEX, SCRIPTS, SHORTCUTS, OTHER_MODULE, CAR_BLOCKED, ECARX_UNAVAILABLE,
-        ECARX_WRITE_FAILED, AUDIO_HELD, AUDIO_RELEASED, FOCUS_DENIED, AUDIO_ERROR,
+        ECARX_WRITE_FAILED, FOCUS_GRANTED, AUDIO_HELD, AUDIO_RELEASED, AUDIO_TIMEOUT, DUCK_RETRY, FOCUS_LOST, FOCUS_GAINED, FOCUS_DELAYED, FOCUS_DENIED, AUDIO_ERROR,
         TTS_READY, TTS_FAILED, TTS_SPOKEN, NOTIFICATION_REPLY
     }
 
@@ -41,6 +41,10 @@ public final class Diagnostics {
     private static SharedPreferences preferences;
     private static DiagnosticJournal journal;
     private static volatile boolean enabled;
+    private static final SessionTrace TRACE = new SessionTrace();
+    static synchronized void beginSession() {
+        if (enabled()) TRACE.begin(android.os.SystemClock.elapsedRealtime());
+    }
     private static boolean writeFailed;
     private static long deadline;
     private static final long HALF_HOUR = 30 * 60_000L;
@@ -128,6 +132,7 @@ public final class Diagnostics {
     }
 
     private static void enqueue(Event event) {
+        TRACE.add(event, android.os.SystemClock.elapsedRealtime());
         long now = System.currentTimeMillis();
         IO.execute(() -> {
             try {
@@ -142,7 +147,8 @@ public final class Diagnostics {
         });
     }
 
-    static void clear() {
+    static synchronized void clear() {
+        TRACE.clear();
         IO.execute(() -> {
             try {
                 journal.clear();
@@ -244,13 +250,13 @@ public final class Diagnostics {
                 + " assistant=" + settings.assistantEnabled() + " wake=" + settings.wakeEnabled()
                 + " mic=" + state.recording + " engine=" + state.engineReady
                 + " tts=" + settings.ttsEnabled() + " channel=" + settings.audioChannel()
-                + " audio=" + settings.otherAudioMode() + "\n";
+                + " audio=" + settings.otherAudioMode() + " experimentalDuck=" + settings.experimentalDuck() + "\n";
         StringBuilder access = new StringBuilder("Access at export:");
         for (AppAccess item : AppAccess.values()) {
             access.append(' ').append(item.name()).append('=').append(item.status(app));
         }
         header += access + "\n" + details(app) + "\n" + SystemHealth.exportAudio(app)
-                + "\n" + SystemHealth.wakeReport + "\n\nEvents (UTC)\n";
+                + "\n" + SystemHealth.wakeReport + TRACE.report() + "\n\nEvents (UTC)\n";
         out.write(header.getBytes(StandardCharsets.UTF_8));
         journal.copyTo(out);
     }

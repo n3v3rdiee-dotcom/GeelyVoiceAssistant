@@ -50,7 +50,12 @@ public final class Speaker implements SharedPreferences.OnSharedPreferenceChange
         return ready && tts != null;
     }
 
+    // Confined to the capture worker. TTS may emit audio before error or cancellation.
+    private boolean accepted;
+    public boolean acceptedSpeech() { return accepted; }
+
     public boolean speakAndWait(String text, BooleanSupplier cancelled) {
+        accepted = false;
         if (cancelled.getAsBoolean() || !settings.ttsEnabled()) return false;
         try {
             return speak(text, cancelled);
@@ -105,6 +110,7 @@ public final class Speaker implements SharedPreferences.OnSharedPreferenceChange
             Log.i(TAG, "reply not spoken: speech request was rejected");
             return false;
         }
+        accepted = true;
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(12);
         try {
             while (current == tts && ready && !cancelled.getAsBoolean() && System.nanoTime() < deadline) {

@@ -92,12 +92,41 @@ def main():
                 raise SystemExit("Atlas Launcher must be HOME")
             start = shell("date +%s.%N")
             initial = level()
+            if initial < 2:
+                raise SystemExit("Music volume too low to test ducking")
+            prefs = shell("run-as " + PACKAGE + " cat shared_prefs/gva_settings.xml")
+            experimental = 'name="experimental_duck" value="true"' in prefs
+            for cycle in range(3):
+                shell("su 0 am start-foreground-service -n " + PACKAGE + "/.AssistantService -a listen")
+                time.sleep(0.8)
+                reduced = level()
+                if experimental and not re.search(r"pack: " + re.escape(PACKAGE) + r" .*gain: GAIN_TRANSIENT ", shell("dumpsys audio")):
+                    raise SystemExit("Missing transient audio focus")
+                phrase("отмена")
+                if (reduced != initial if experimental else not 0 < reduced < initial) or level() != initial:
+                    raise SystemExit("Radio duck/restore failed on cycle " + str(cycle + 1))
+                print("FM", initial, "->", reduced, "->", initial, flush=True)
+            radio = adb("logcat", "-d", "-T", start, "-s", "GvaTestRadio:I")
+            if "PAUSE" in radio or "PLAY" in radio:
+                raise SystemExit("Duck mode changed radio playback")
+            marker = "system duck" if experimental else "при проверке"
+            if adb("logcat", "-d", "-T", start, "-s", "GvaSessionAudio:I").count(marker) < 3:
+                raise SystemExit("Missing volume checks")
             phrase("пауза")
             phrase("продолжи")
             logs = adb("logcat", "-d", "-T", start, "-s", "GvaTestRadio:I")
             if not re.search("PAUSE.*PLAY", logs, re.S):
                 raise SystemExit("OneOS radio did not pause and resume")
-            print("Atlas and OneOS PASS", flush=True)
+            shell("su 0 am startservice -n " + RADIO + "/.OneOSApiService --ez session true")
+            time.sleep(0.5)
+            session_start = shell("date +%s.%N")
+            phrase("пауза")
+            phrase("плей")
+            events = adb("logcat", "-d", "-T", session_start, "-s", "GvaSessionTest:I", "GvaTestRadio:I")
+            if re.findall(r"\b(PAUSE|PLAY)\b", events) != ["PAUSE", "PLAY"] or "GvaTestRadio" in events:
+                raise SystemExit("Expected exactly one pause and play via MediaSession: " + events)
+            print("Atlas, OneOS and MediaSession PASS", flush=True)
+            shell("su 0 am startservice -n " + RADIO + "/.OneOSApiService --ei source 7")
             for projection, command in [(APPLE, "открой карплей"), (AA, "открой андроид авто")]:
                 if projection == APPLE:
                     shell("am start -W -n " + APPLE + "/test.phone.Project")

@@ -78,6 +78,7 @@ public final class AssistantService extends Service {
     private java.util.concurrent.Future<?> worker;
     private static volatile boolean sessionLive;
     private volatile boolean running;
+    private final SessionFinish.Turn turn = new SessionFinish.Turn();
     private volatile boolean session;
 
     private final ListenToggle toggle = new ListenToggle();
@@ -170,6 +171,7 @@ public final class AssistantService extends Service {
         else registerReceiver(screenReceiver, filter);
         observingScreen = true;
         sessionAudio = new SessionAudio(this, car);
+        SystemHealth.activeAudio = sessionAudio;
         router = new CommandRouter(this, settings, library, car,
                 () -> !running || toggle.cancelled(), sessionAudio);
         speaker = new Speaker();
@@ -234,6 +236,8 @@ public final class AssistantService extends Service {
         if (observingScreen) unregisterReceiver(screenReceiver);
         main.removeCallbacks(checkWake);
         main.removeCallbacks(refreshWidget);
+        if (SystemHealth.activeAudio == sessionAudio) SystemHealth.activeAudio = null;
+        if (sessionAudio != null) sessionAudio.closePreview();
         if (SystemHealth.activeCar == car) SystemHealth.activeCar = null;
         // The worker owns AudioRecord for its entire lifetime, including teardown.
         if (worker != null) worker.cancel(true);
@@ -478,13 +482,15 @@ public final class AssistantService extends Service {
                 return nextDiagnostic;
             }
         }
-        if (mic.recording() && read > 0) {
+        boolean recording = mic.recording();
+        if (recording && read > 0) {
             micFailureLogged = false;
             micStartFailures = 0;
             automaticStartId = 0;
         }
-        AssistantState.noteRecording(mic.recording());
+        AssistantState.noteRecording(recording);
         publishStatus();
+        if (session) sessionAudio.verifyDuck();
         if (wakePreview && (SystemClock.elapsedRealtime() >= sessionDeadline
                 || !settings.wakeEnabled() || pausedWake())) {
             endSession();
@@ -537,7 +543,7 @@ public final class AssistantService extends Service {
             recoverEngine();
         }
         long now = SystemClock.elapsedRealtime();
-        if (now >= nextDiagnostic) {
+        if (BuildConfig.DEBUG && now >= nextDiagnostic) {
             nextDiagnostic = now + 1000;
             if (mic != null) {
                 Log.i(TAG, mic.diagnostic(SpeechLog.partial(BuildConfig.DEBUG, heard), wakeMatch));
@@ -604,6 +610,7 @@ public final class AssistantService extends Service {
                 if (wakePreview) {
                     wakePreview = false;
                     usage.confirmed(true);
+                    sessionAudio.extend();
                     sessionDeadline = SystemClock.elapsedRealtime() + settings.listenTimeoutMs();
                 } else {
                     beginSession("wake");
@@ -781,7 +788,7 @@ public final class AssistantService extends Service {
     }
 
     private boolean ensureMic() {
-        return mic.open(settings.noiseSuppress(), settings.echoCancel());
+        return mic.recording() || mic.open(settings.noiseSuppress(), settings.echoCancel());
     }
 
     private void enterForeground(String text) {
@@ -801,10 +808,12 @@ public final class AssistantService extends Service {
         if (!running || !toggle.begin("button".equals(source))) {
             return;
         }
+        Diagnostics.beginSession();
         usage.begin();
         retryAfterUnknown = false;
         wakePreview = preview;
         if (!preview) clearWakeTail();
+        turn.open();
         session = true;
         sessionLive = true;
         debugSession = "debug".equals(source);
@@ -841,30 +850,36 @@ public final class AssistantService extends Service {
     }
 
     private void finishWithText(String text, boolean timeout) {
-        if (!session) {
-            return;
-        }
+        if (!session || !turn.claim()) return;
         final boolean[] keep = {false};
         try {
             SessionFinish.run(
                     () -> {
                         if (running && !toggle.cancelled()) {
-                            keep[0] = handleCommand(text, timeout);
+                            try {
+                                keep[0] = handleCommand(text, timeout);
+                            } catch (RuntimeException error) {
+                                // Capture the failure before SessionFinish closes the trace.
+                                Diagnostics.record(Event.COMMAND_ERROR);
+                                throw error;
+                            }
                         }
                     },
                     () -> {
                         if (!keep[0] || !running || toggle.cancelled()) {
                             endSession();
+                        } else {
+                            turn.open();
                         }
                     });
         } catch (RuntimeException error) {
-            Diagnostics.record(Event.COMMAND_ERROR);
             Log.w(TAG, "command handling failed", error);
         }
     }
 
     private boolean handleCommand(String text, boolean timeout) {
         if (com.geely.voiceassistant.store.BackupImport.applying()) return false;
+        sessionAudio.extend();
         long received = SystemClock.elapsedRealtime();
         UsageData.Result result = UsageData.Result.TIMEOUT;
         long routeMs = 0;
@@ -916,7 +931,7 @@ public final class AssistantService extends Service {
         settings.setLastResult(reply);
         boolean speak = settings.ttsEnabled() && settings.soundGain() > 0;
         boolean spoken = speak && speaker.speakAndWait(reply, () -> !running || toggle.cancelled());
-        if (spoken && mic != null && running) mic.discardSpokenReply();
+        if (speak && speaker.acceptedSpeech() && mic != null && running) mic.discardSpokenReply();
         if (speak && !toggle.cancelled()) {
             Diagnostics.record(spoken ? Event.TTS_SPOKEN : Event.TTS_FAILED);
         }
@@ -930,6 +945,7 @@ public final class AssistantService extends Service {
             Earcons.playCue(settings, cue, false);
         }
         if (keepSession) {
+            sessionAudio.extend();
             retryAfterUnknown = true;
             usage.nextTurn();
             sessionDeadline = SystemClock.elapsedRealtime() + settings.listenTimeoutMs();
@@ -964,7 +980,6 @@ public final class AssistantService extends Service {
             if (engine != null) {
                 engine.resetUtterance();
             }
-            Diagnostics.record(Event.SESSION_END);
             Log.i(TAG, "session end");
         } catch (RuntimeException error) {
             Log.w(TAG, "session end failed", error);
@@ -972,13 +987,14 @@ public final class AssistantService extends Service {
             if (sessionAudio != null) {
                 sessionAudio.end();
             }
+            Diagnostics.record(Event.SESSION_END);
             publishStatus();
         }
     }
 
     private void publishStatus() {
         AssistantState.Snapshot snapshot = AssistantState.snapshot();
-        if (snapshot.sameWidgetStatus(lastPublished)) return;
+        if (snapshot == lastPublished || snapshot.sameWidgetStatus(lastPublished)) return;
         lastPublished = snapshot;
         // Keep RemoteViews rendering away from the microphone loop and serialize
         // it with the main-thread reply and expiry callbacks.

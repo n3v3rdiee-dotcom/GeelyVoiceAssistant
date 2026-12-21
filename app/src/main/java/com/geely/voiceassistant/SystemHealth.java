@@ -15,6 +15,7 @@ final class SystemHealth {
     private static final ExecutorService CHECKS = Executors.newSingleThreadExecutor();
     private static final ExecutorService AUDIO = Executors.newSingleThreadExecutor();
     static volatile CarAdapter activeCar;
+    static volatile com.geely.voiceassistant.voice.SessionAudio activeAudio;
     static volatile String wakeReport = "После включения экрана проверок ещё не было";
 
     static void afterWake(Context context) {
@@ -64,6 +65,10 @@ final class SystemHealth {
             report.append("\nOneOS — ").append(car == null ? "служба помощника выключена" : car.audioSource());
             report.append("\nПоследний запрос аудиофокуса — ")
                     .append(com.geely.voiceassistant.voice.SessionAudio.lastFocus());
+            report.append("\nВозврат аудиофокуса — ")
+                    .append(com.geely.voiceassistant.voice.SessionAudio.lastReturn());
+            report.append("\nПоследнее приглушение — ")
+                    .append(com.geely.voiceassistant.voice.SessionAudio.lastDuck());
             report.append("\nМедиасессии — ");
             if (!NotificationAccess.enabled(app)) report.append("нет доступа к уведомлениям");
             else {

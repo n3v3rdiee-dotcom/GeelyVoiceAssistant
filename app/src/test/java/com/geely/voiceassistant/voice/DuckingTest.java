@@ -18,6 +18,19 @@ public class DuckingTest {
         }
     }
 
+    @Test public void fmRetryOnlyForUnchangedOriginalInActiveSession() {
+        VolumeHold hold = new VolumeHold();
+        for (int i = 0; i < 3; i++) {
+            assertEquals(4, hold.lower(12, 0));
+            assertEquals(4, hold.retryTarget(12, 12));
+            assertEquals(-1, hold.retryTarget(4, 12));
+            assertEquals(-1, hold.retryTarget(12, 7));
+            assertEquals(-1, hold.retryTarget(12, 0));
+            assertEquals(12, hold.release(4));
+            assertEquals(-1, hold.retryTarget(12, 12));
+        }
+    }
+
     @Test public void leaveManualChangesAlone() {
         VolumeHold hold = new VolumeHold();
         assertEquals(6, hold.lower(12, 0, 50));

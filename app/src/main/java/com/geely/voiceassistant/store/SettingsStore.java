@@ -230,6 +230,8 @@ public final class SettingsStore {
     }
 
     public int speechVolume() { return clamp(prefs.getInt("speech_volume", 100), 1, 100); }
+    public boolean experimentalDuck() { return prefs.getBoolean("experimental_duck", false); }
+
     public int duckPercent() { return clamp(prefs.getInt("duck_percent", 67), 10, 90); }
     public int replyMode() { return clamp(prefs.getInt("reply_mode", 0), 0, 3); }
 

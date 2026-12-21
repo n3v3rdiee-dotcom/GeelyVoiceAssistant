@@ -12,7 +12,7 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-/** Checks public release metadata only. The browser handles any user-requested download. */
+/** Selects a published APK using only validated repository paths. */
 final class ReleaseCheck {
     private static final String REPO = "n3v3rdiee-dotcom/GeelyVoiceAssistant";
     static final String PAGE = "https://github.com/" + REPO + "/releases";
@@ -60,12 +60,16 @@ final class ReleaseCheck {
     final String notes;
     final String download;
     final Version version;
+    final long size;
+    final String digest;
 
-    private ReleaseCheck(String tag, String notes, String download, Version version) {
+    private ReleaseCheck(String tag, String notes, String download, Version version, long size, String digest) {
         this.tag = tag;
         this.notes = notes;
         this.download = download;
         this.version = version;
+        this.size = size;
+        this.digest = digest;
     }
 
     static ReleaseCheck latest(JSONArray releases, boolean previews) {
@@ -87,7 +91,10 @@ final class ReleaseCheck {
                 // Construct links from the fixed repo and a validated tag, never from the notes.
                 String download = PAGE + "/download/" + tag + "/" + name;
                 String notes = release.opt("body") instanceof String body ? body : "";
-                best = new ReleaseCheck(tag, notes, download, version);
+                long size = file.optLong("size");
+                String digest = file.isNull("digest") ? "" : file.optString("digest");
+                if (size > 256L * 1024 * 1024 || (!digest.isEmpty() && !digest.matches("sha256:[0-9a-f]{64}"))) continue;
+                best = new ReleaseCheck(tag, notes, download, version, size, digest);
                 break;
             }
         }

@@ -26,4 +26,16 @@
     <string name="system_car">ECarX  ·  %1$s</string>
     <string name="journal_details">%1$s   ·   %2$s%3$s</string>
     <string name="preview_too_long">Сократите фразу до 512 символов</string>
+    <string name="apk_loading">Загрузка APK…</string>
+    <string name="apk_progress">Загрузка APK — %1$d%%</string>
+    <string name="apk_complete">APK скачан</string>
+    <string name="apk_install">Установить APK</string>
+    <string name="apk_failed">Не удалось скачать или проверить APK. Проверьте сеть и свободное место, затем повторите.</string>
+    <string name="apk_allow">Разрешите установку из этого источника и снова нажмите «Установить APK».</string>
+    <string name="apk_manual">Установщик недоступен. Откройте скачанный APK через файловый менеджер.</string>
+    <string name="apk_public">APK сохранён в папке «Загрузки»</string>
+    <string name="apk_private">APK загружен в кеш приложения</string>
+    <string name="duck_unavailable">Включите помощника, выберите «Приглушать» и дождитесь завершения команды.</string>
+    <string name="duck_testing">Проверяем приглушение…</string>
+    <string name="duck_result">Аудиофокус — %1$s\nПриглушение — %2$s</string>
 </resources>

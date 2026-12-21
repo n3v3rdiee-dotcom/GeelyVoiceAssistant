@@ -54,6 +54,7 @@ public final class PcmStats {
             sum += sample;
             squares += (long) sample * sample;
         }
+        if (squares == 0) return EMPTY;
         int rms = (int) Math.round(Math.sqrt(squares / (double) limit));
         return new PcmStats(min, max, (int) (sum / limit), clipped, zeroCross, rms);
     }

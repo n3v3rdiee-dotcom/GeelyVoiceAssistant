@@ -60,9 +60,15 @@ public final class ScriptEditActivity extends Activity {
                     script.steps.add(line.trim());
                 }
             }
-            next.add(script);
-            library.saveScripts(next);
-            finish();
+            if (com.geely.voiceassistant.voice.PhraseSplit.normalize(script.phrase).isEmpty()) {
+                phrase.setError("Введите фразу запуска");
+                return;
+            }
+            PhraseWarning.save(this, script.phrase, false, script.id, () -> {
+                next.add(script);
+                library.saveScripts(next);
+                finish();
+            });
         }));
     }
 }

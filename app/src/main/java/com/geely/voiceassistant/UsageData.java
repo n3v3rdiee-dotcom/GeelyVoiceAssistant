@@ -98,6 +98,8 @@ final class UsageData {
         if (measured > 0) text += "\nГолосовая активация — последняя " + s.optLong("wakeLastMs")
                 + " мс · средняя " + s.optLong("wakeTotalMs") / measured + " мс";
         if (start > 0) text += "\nПодготовка сеанса в среднем — " + s.optLong("startMs") / start + " мс";
+        if (s.has("lastTotalMs")) text += "\nОт начала сеанса до выполнения последней команды — "
+                + s.optLong("lastTotalMs") + " мс";
         if (count > 0) text += "\nДо получения текста — " + s.optLong("listen") / count
                 + " мс  ·  последняя — " + s.optLong("lastListen") + " мс"
                 + "\nВыполнение — " + s.optLong("route") / count

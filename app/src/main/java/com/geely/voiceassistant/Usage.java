@@ -60,6 +60,7 @@ final class Usage {
     }
 
     void confirmed(boolean wake) {
+        if (!enabled("measure")) return;
         long elapsed = ready - start;
         int token = generation;
         main.post(() -> {
@@ -77,7 +78,9 @@ final class Usage {
     void nextTurn() { ready = SystemClock.elapsedRealtime(); }
 
     void finish(String text, String reply, UsageData.Result result, long received, long route) {
+        if (!enabled("measure") && !enabled("remember") && !enabled("rememberUnknown")) return;
         long listen = Math.max(0, received - ready);
+        long total = Math.max(0, received - start) + route;
         long time = System.currentTimeMillis();
         int token = generation;
         main.post(() -> {
@@ -86,6 +89,8 @@ final class Usage {
                 if (enabled("measure")) {
                     JSONObject stats = counters();
                     UsageData.add(stats, result, listen, route);
+                    if (result == UsageData.Result.OK || result == UsageData.Result.FAILED)
+                        stats.put("lastTotalMs", total);
                     prefs.edit().putString("stats", stats.toString()).apply();
                 }
                 if (UsageData.logUnknown(enabled("rememberUnknown"), result, text)) {

@@ -8,6 +8,7 @@ import android.os.IBinder;
 import android.os.Parcel;
 import android.os.RemoteException;
 import android.util.Log;
+import java.util.concurrent.*;
 
 /** Minimal OneOS media client. Never switches the active audio source. */
 final class OneOsRadio implements ServiceConnection {
@@ -66,23 +67,45 @@ final class OneOsRadio implements ServiceConnection {
         }
     }
 
-    String source() {
+    // A stalled vendor Binder must not stall recognition or accumulate queued probes.
+    private static final ExecutorService probe = new ThreadPoolExecutor(0, 1, 30, TimeUnit.SECONDS,
+            new SynchronousQueue<>(), r -> new Thread(r, "gva-radio-source"));
+
+    boolean fmActive() {
+        if (manager == null) return false;
+        try {
+            return probe.submit(this::sourceId).get(25, TimeUnit.MILLISECONDS) == FM;
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        } catch (TimeoutException | ExecutionException | RejectedExecutionException unavailable) {
+            // Keep standard assistant focus when OneOS is slow or unavailable.
+        }
+        return false;
+    }
+
+    private int sourceId() {
         IBinder service = manager;
-        if (service == null) return "нет подключения";
+        if (service == null) return -1;
         try {
             IBinder center = call(service, API + "IServiceManager", GET_SERVICE, Parcel::readStrongBinder);
-            int source = call(center, CENTER, GET_SOURCE, Parcel::readInt);
-            return switch (source) {
-                case 1 -> "USB";
-                case 2 -> "Bluetooth";
-                case FM -> "Радио";
-                case 4 -> "Онлайн";
-                case 7 -> "CarPlay / Android Auto";
-                default -> "источник " + source;
-            };
+            return call(center, CENTER, GET_SOURCE, Parcel::readInt);
         } catch (RemoteException | RuntimeException error) {
-            return "нет ответа";
+            return -2;
         }
+    }
+
+    String source() {
+        int source = sourceId();
+        return switch (source) {
+            case -1 -> "нет подключения";
+            case -2 -> "нет ответа";
+            case 1 -> "USB";
+            case 2 -> "Bluetooth";
+            case FM -> "Радио";
+            case 4 -> "Онлайн";
+            case 7 -> "CarPlay / Android Auto";
+            default -> "источник " + source;
+        };
     }
 
     CarAdapter.RadioResult control(boolean play) {

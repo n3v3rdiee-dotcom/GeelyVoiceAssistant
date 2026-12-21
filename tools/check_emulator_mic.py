@@ -40,6 +40,8 @@ def samples(names, leading_ms=2000):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("avd", choices=["Geely_API_28", "Geely_API_30"])
+    parser.add_argument("--verify-cues", action="store_true",
+                        help="Render and inject all six app tones, then verify normal speech")
     parser.add_argument("--verify-spoken-retry", action="store_true",
                         help="Check retry after spoken errors on Geely_API_30 with TTS enabled")
     parser.add_argument("--verify-recovery", action="store_true",
@@ -90,6 +92,23 @@ def main():
 
     def signal_count(log):
         return re.findall(r"signalBuffers=(\d+)", log)
+
+    if args.verify_cues:
+        root = Path(__file__).resolve().parents[1]
+        classes = root / "app/build/intermediates/javac/debug/compileDebugJavaWithJavac/classes"
+        with tempfile.TemporaryDirectory() as target:
+            subprocess.run(["javac", "-cp", str(classes), "-d", target,
+                            str(root / "tools/fixtures/CueProbe.java")], check=True)
+            pcm = subprocess.check_output(["java", "-cp", target + ":" + str(classes),
+                                           "com.geely.voiceassistant.voice.CueProbe"])
+        since = run("shell", "date", "+%s.%N")
+        inject(pcm)
+        time.sleep(1)
+        report = logs(since)
+        counts = signal_count(report)
+        if len(counts) < 2 or counts[0] == counts[-1] or "session start source=" in report:
+            raise SystemExit("Cue input missing or triggered a session")
+        print(args.avd, "six cues PASS", flush=True)
 
     if args.verify_spoken_retry:
         if args.avd != "Geely_API_30" or run("shell", "getprop", "ro.kernel.qemu") != "1":

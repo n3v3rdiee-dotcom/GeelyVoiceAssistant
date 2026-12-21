@@ -28,7 +28,7 @@ public final class BackupCodec {
             "short_replies",
             "audio_channel",
             "island_scale_percent",
-            "other_audio_mode",
+            "other_audio_mode", "experimental_duck",
             "success_enabled", "success_tone", "success_volume",
             "failure_enabled", "failure_tone", "failure_volume",
             "earcons_enabled", "cue_volume", "cue_tone", "speech_volume", "duck_percent", "reply_mode",

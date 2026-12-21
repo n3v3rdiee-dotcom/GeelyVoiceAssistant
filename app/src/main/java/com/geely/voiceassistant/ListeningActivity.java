@@ -49,11 +49,14 @@ public final class ListeningActivity extends Activity {
                 closeIsland();
                 return;
             }
-            getWindow().getDecorView().setAlpha(CommandPopup.visible() ? 0f : 1f);
+            View decor = getWindow().getDecorView();
+            float alpha = CommandPopup.visible() ? 0f : 1f;
+            if (decor.getAlpha() != alpha) decor.setAlpha(alpha);
             if (level != null && android.os.SystemClock.elapsedRealtime() >= nextLevel) {
                 nextLevel = android.os.SystemClock.elapsedRealtime() + 100;
                 int rms = com.geely.voiceassistant.voice.VoiceChain.currentRms();
-                level.setScaleY(0.35f + Math.min(1.6f, (float) Math.sqrt(rms / 1000f)));
+                float scale = 0.35f + Math.min(1.6f, (float) Math.sqrt(rms / 1000f));
+                if (level.getScaleY() != scale) level.setScaleY(scale);
             }
             getWindow().getDecorView().postDelayed(this, 40);
         }

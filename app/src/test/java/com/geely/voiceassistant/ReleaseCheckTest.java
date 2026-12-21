@@ -15,6 +15,23 @@ public class ReleaseCheckTest {
                 .put("assets", new JSONArray().put(apk)).put("body", "Что нового");
     }
 
+    @Test public void downloadMetadataIsBoundedAndPreserved() throws Exception {
+        JSONObject item = release("1.0", false);
+        JSONArray items = new JSONArray().put(item);
+        JSONObject file = item.getJSONArray("assets").getJSONObject(0);
+        String digest = "sha256:" + "a".repeat(64);
+        file.put("digest", digest);
+        ReleaseCheck selected = ReleaseCheck.latest(items, false);
+        assertEquals(100L, selected.size);
+        assertEquals(digest, selected.digest);
+        file.put("digest", "invalid");
+        assertNull(ReleaseCheck.latest(items, false));
+        file.put("digest", JSONObject.NULL);
+        assertEquals("", ReleaseCheck.latest(items, false).digest);
+        file.put("size", Long.MAX_VALUE);
+        assertNull(ReleaseCheck.latest(items, false));
+    }
+
     @Test public void comparesNumericallyAndOrdersPreviews() {
         String[] versions = {"0.3-beta", "0.3-beta.2", "0.3-beta.10", "0.3-rc1", "0.3", "0.3.1-beta", "0.10", "1.0"};
         for (int i = 1; i < versions.length; i++) {

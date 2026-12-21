@@ -49,9 +49,11 @@ public final class ShortcutPickerActivity extends Activity {
                 }
                 shortcut.packageName = packageName;
                 shortcut.label = label;
-                shortcuts.add(shortcut);
-                library.saveShortcuts(shortcuts);
-                finish();
+                PhraseWarning.save(this, shortcut.phrase, alias, null, () -> {
+                    shortcuts.add(shortcut);
+                    library.saveShortcuts(shortcuts);
+                    finish();
+                });
             }));
         }
     }
