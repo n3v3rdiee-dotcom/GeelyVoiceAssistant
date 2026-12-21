@@ -35,20 +35,18 @@ public final class WakeInput {
     }
 
     public boolean accept(SpeechEngine engine, short[] audio, int count) {
+        int peak = 0;
+        for (int i = 0; sent == 0 && i < count && peak <= SILENCE_PEAK; i++)
+            peak = Math.max(peak, Math.abs((int) audio[i]));
+        return accept(engine, audio, count, peak);
+    }
+
+    public boolean accept(SpeechEngine engine, short[] audio, int count, int peak) {
         history.add(audio, count);
         buffered = true;
         if (sent == 0) {
-            // Skip only leading digital silence. Keep the onset, including quiet consonants.
-            boolean quiet = true;
-            for (int i = 0; i < count; i++) {
-                if (Math.abs((int) audio[i]) > SILENCE_PEAK) {
-                    quiet = false;
-                    break;
-                }
-            }
-            if (quiet) {
-                return false;
-            }
+            // MicCapture has already measured this exact frame, including -32768.
+            if (peak <= SILENCE_PEAK) return false;
             short[] beginning = history.copy();
             engine.accept(beginning, beginning.length);
             sent = beginning.length;

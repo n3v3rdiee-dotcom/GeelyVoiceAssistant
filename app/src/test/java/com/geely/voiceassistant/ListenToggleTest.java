@@ -59,6 +59,23 @@ public class ListenToggleTest {
         assertFalse(toggle.showIsland());
     }
 
+    @Test public void concurrentWakeAndWidgetNeverCreateTwoSessions() throws Exception {
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            for (int i = 0; i < 100; i++) {
+                ListenToggle state = new ListenToggle();
+                var start = new java.util.concurrent.CyclicBarrier(2);
+                var voice = pool.submit(() -> { start.await(); return state.begin(false); });
+                var widget = pool.submit(() -> { start.await(); state.press(true); return state.begin(true); });
+                boolean fromVoice = voice.get(2, java.util.concurrent.TimeUnit.SECONDS);
+                assertTrue(fromVoice != widget.get(2, java.util.concurrent.TimeUnit.SECONDS));
+                assertTrue(fromVoice == state.cancelled());
+                state.end();
+                assertTrue(state.begin(false));
+            }
+        } finally { pool.shutdownNow(); }
+    }
+
     @Test public void normalCompletionReturnsToIdle() {
         toggle.press(false);
         assertTrue(toggle.begin(true));

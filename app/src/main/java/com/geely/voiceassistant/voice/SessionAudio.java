@@ -39,6 +39,17 @@ public final class SessionAudio {
     private static volatile String lastReturn = "нет данных";
     public static String lastReturn() { return lastReturn; }
     private boolean held;
+    private int initialSource = -1;
+    private boolean sourceChanged;
+
+    private boolean changedSource() {
+        if (!sourceChanged && initialSource >= 0
+                && AudioPolicy.sourceChanged(initialSource, car.audioSourceId())) {
+            sourceChanged = true;
+            Diagnostics.record(Event.AUDIO_SOURCE_CHANGED);
+        }
+        return sourceChanged;
+    }
     private volatile boolean preview;
     private long lease;
     private static final java.util.concurrent.ScheduledThreadPoolExecutor TIMER =
@@ -143,6 +154,8 @@ public final class SessionAudio {
             return;
         }
         held = true;
+        sourceChanged = false;
+        initialSource = car.audioSourceId();
         extend();
         try {
             if (SettingsStore.OTHER_AUDIO_PAUSE.equals(mode)) {
@@ -201,7 +214,7 @@ public final class SessionAudio {
             int stream = AudioManager.STREAM_MUSIC;
             int current = audio.getStreamVolume(stream);
             int target = volume.retryTarget(afterWrite, current);
-            if (target >= 0 && !audio.isVolumeFixed() && !audio.isStreamMute(stream)
+            if (target >= 0 && !changedSource() && !audio.isVolumeFixed() && !audio.isStreamMute(stream)
                     && audio.getStreamVolume(stream) == current) {
                 audio.setStreamVolume(stream, target, 0);
                 current = audio.getStreamVolume(stream);
@@ -220,8 +233,10 @@ public final class SessionAudio {
         if (audio == null || !held) return;
         try {
             int stream = AudioManager.STREAM_MUSIC;
+            boolean switched = marked && changedSource();
             int current = audio.isStreamMute(stream) ? -1 : audio.getStreamVolume(stream);
-            int original = volume.release(current);
+            int original = volume.release(switched ? -1 : current);
+            if (switched) lastDuck += ", источник изменился";
             if (original >= 0) audio.setStreamVolume(stream, original, 0);
             if (marked) {
                 lastDuck += ", перед возвратом " + current + (original >= 0
@@ -247,6 +262,10 @@ public final class SessionAudio {
         MediaController previous = paused;
         radioPaused = mediaKeyPaused = false;
         paused = null;
+        if ((pausedRadio || pausedByKey || previous != null || beforeFocus != null) && changedSource()) {
+            pausedRadio = pausedByKey = false;
+            previous = beforeFocus = null;
+        }
         MediaController original = beforeFocus;
         beforeFocus = null;
         abandonFocus();
@@ -274,6 +293,10 @@ public final class SessionAudio {
         preview = false;
         restoreVolume();
         abandonFocus();
+        if ((radioPaused || paused != null || mediaKeyPaused) && changedSource()) {
+            radioPaused = mediaKeyPaused = false;
+            paused = null;
+        }
         if (radioPaused && select(false) == null) car.radioPlayback(true);
         radioPaused = false;
         if (paused != null && safeToResume(paused)) send(paused, true);
@@ -356,6 +379,8 @@ public final class SessionAudio {
             Diagnostics.record(Event.FOCUS_LOST);
             verifyAt = 0;
             if (change == AudioManager.AUDIOFOCUS_LOSS) {
+                beforeFocus = null;
+                mediaKeyPaused = false;
                 restoreVolume();
                 abandonFocus();
             }

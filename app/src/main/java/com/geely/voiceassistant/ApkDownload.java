@@ -52,7 +52,8 @@ final class ApkDownload {
                 if (resolver.update(uri, values, null, null) != 1) throw new IOException();
                 return uri;
             } catch (IOException | RuntimeException failure) {
-                resolver.delete(uri, null, null);
+                try { resolver.delete(uri, null, null); }
+                catch (RuntimeException cleanup) { failure.addSuppressed(cleanup); }
                 throw failure;
             }
         } finally {
@@ -95,6 +96,7 @@ final class ApkDownload {
 
     static void copy(InputStream in, OutputStream out, long size, String digest, IntConsumer progress)
             throws IOException {
+        if (size <= 0) throw new IOException("Invalid APK size");
         MessageDigest sha;
         try {
             sha = MessageDigest.getInstance("SHA-256");
@@ -110,7 +112,7 @@ final class ApkDownload {
             if (count > size) throw new IOException();
             sha.update(buffer, 0, n);
             out.write(buffer, 0, n);
-            int percent = (int) (100 * count / size);
+            int percent = Math.min(99, (int) (100 * count / size));
             if (percent > previous) progress.accept(percent);
             previous = percent;
         }
@@ -120,5 +122,6 @@ final class ApkDownload {
             for (byte b : sha.digest()) actual.append(Integer.toHexString(256 + (b & 255)).substring(1));
             if (!digest.contentEquals(actual)) throw new IOException();
         }
+        progress.accept(100);
     }
 }

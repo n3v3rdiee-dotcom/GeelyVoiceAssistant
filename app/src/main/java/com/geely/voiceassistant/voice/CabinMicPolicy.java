@@ -125,6 +125,7 @@ public final class CabinMicPolicy {
     }
 
     private static List<String> clientPackages(PackageManager packages, AudioRecordingConfiguration config) {
+        if (uidDenied && packageNameDenied) return java.util.Collections.emptyList();
         List<String> names = new ArrayList<String>();
         int uid = reflectedUid(config);
         if (uid >= 0 && packages != null) {
@@ -154,10 +155,12 @@ public final class CabinMicPolicy {
         try {
             Object value = AudioRecordingConfiguration.class.getMethod("getClientPackageName").invoke(config);
             return value == null ? null : String.valueOf(value);
-        } catch (Throwable ignored) {
+        } catch (NoSuchMethodException | IllegalAccessException | SecurityException denied) {
             packageNameDenied = true;
+        } catch (java.lang.reflect.InvocationTargetException | RuntimeException transientFailure) {
             return null;
         }
+        return null;
     }
 
     private static int reflectedUid(AudioRecordingConfiguration config) {
@@ -169,8 +172,10 @@ public final class CabinMicPolicy {
             if (value instanceof Integer) {
                 return (Integer) value;
             }
-        } catch (Throwable ignored) {
+        } catch (NoSuchMethodException | IllegalAccessException | SecurityException denied) {
             uidDenied = true;
+        } catch (java.lang.reflect.InvocationTargetException | RuntimeException transientFailure) {
+            return -1;
         }
         return -1;
     }

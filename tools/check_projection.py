@@ -1,5 +1,6 @@
 """Run only on a dedicated Geely_API_30 emulator. Never replace installed projection apps."""
 import hashlib
+import argparse
 from pathlib import Path
 import re
 import subprocess
@@ -42,6 +43,9 @@ def build(root, package):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--stress", action="store_true", help="Extended validation, one run per duck mode")
+    stress = parser.parse_args().stress
     config = discover(AVD)
     def adb(*args):
         return run(SDK / "platform-tools/adb", "-s", "emulator-" + config["port.serial"], *args)
@@ -96,7 +100,8 @@ def main():
                 raise SystemExit("Music volume too low to test ducking")
             prefs = shell("run-as " + PACKAGE + " cat shared_prefs/gva_settings.xml")
             experimental = 'name="experimental_duck" value="true"' in prefs
-            for cycle in range(3):
+            cycles = 30 if stress else 3
+            for cycle in range(cycles):
                 shell("su 0 am start-foreground-service -n " + PACKAGE + "/.AssistantService -a listen")
                 time.sleep(0.8)
                 reduced = level()
@@ -110,7 +115,7 @@ def main():
             if "PAUSE" in radio or "PLAY" in radio:
                 raise SystemExit("Duck mode changed radio playback")
             marker = "system duck" if experimental else "при проверке"
-            if adb("logcat", "-d", "-T", start, "-s", "GvaSessionAudio:I").count(marker) < 3:
+            if adb("logcat", "-d", "-T", start, "-s", "GvaSessionAudio:I").count(marker) < cycles:
                 raise SystemExit("Missing volume checks")
             phrase("пауза")
             phrase("продолжи")
@@ -120,21 +125,65 @@ def main():
             shell("su 0 am startservice -n " + RADIO + "/.OneOSApiService --ez session true")
             time.sleep(0.5)
             session_start = shell("date +%s.%N")
-            phrase("пауза")
-            phrase("плей")
+            pairs = 10 if stress else 1
+            for _ in range(pairs):
+                phrase("пауза")
+                phrase("плей")
             events = adb("logcat", "-d", "-T", session_start, "-s", "GvaSessionTest:I", "GvaTestRadio:I")
-            if re.findall(r"\b(PAUSE|PLAY)\b", events) != ["PAUSE", "PLAY"] or "GvaTestRadio" in events:
+            if re.findall(r"\b(PAUSE|PLAY)\b", events) != ["PAUSE", "PLAY"] * pairs or "GvaTestRadio" in events:
                 raise SystemExit("Expected exactly one pause and play via MediaSession: " + events)
-            print("Atlas, OneOS and MediaSession PASS", flush=True)
-            shell("su 0 am startservice -n " + RADIO + "/.OneOSApiService --ei source 7")
+            print("Atlas, OneOS and MediaSession PASS", pairs, flush=True)
+            service = "su 0 am startservice -n " + RADIO + "/.OneOSApiService"
+            # The Android emulator shares a single STREAM_MUSIC level across mock sources.
+            # A restore into projection would be a write to the wrong source.
+            shell("su 0 am start-foreground-service -n " + PACKAGE + "/.AssistantService -a listen")
+            time.sleep(0.65)
+            temporary = level()
+            try:
+                shell(service + " --ei source 7")
+                time.sleep(0.35)
+                phrase("отмена")
+                if level() != temporary or (not experimental and temporary >= initial):
+                    raise SystemExit("Source switch changed the destination volume")
+                print("FM -> projection PASS", flush=True)
+            finally:
+                if level() == temporary and temporary != initial:
+                    shell("cmd media_session volume --stream 3 --set " + str(initial))
+            if level() != initial:
+                raise SystemExit("Test volume not restored")
+            if stress:
+                shell("input keyevent HOME")
+                subprocess.run([sys.executable, "-B", "tools/check_emulator_mic.py", AVD,
+                                "--commands", "30"], check=True, timeout=700)
             for projection, command in [(APPLE, "открой карплей"), (AA, "открой андроид авто")]:
                 if projection == APPLE:
                     shell("am start -W -n " + APPLE + "/test.phone.Project")
                 phrase(command)
                 if projection == APPLE and "CarPlay screen 0" not in adb("logcat", "-d", "-T", start, "-s", "GvaTestPhone:I"):
                     raise SystemExit("Missing CarPlay UI request")
+                # Fixture requests temporary focus while the assistant is listening.
+                receiver = "am broadcast -n " + projection + "/test.phone.Request --ez testFocus "
+                shell("su 0 am start-foreground-service -n " + PACKAGE + "/.AssistantService -a listen")
+                time.sleep(0.6)
+                try:
+                    shell(receiver + "true")
+                    time.sleep(0.25)
+                    focus = shell("dumpsys audio")
+                    if ("pack: " + projection + " -- client:" not in focus or not re.search(
+                            r"pack: " + re.escape(PACKAGE) + r" .*loss: LOSS_TRANSIENT", focus)):
+                        raise SystemExit("Missing transient focus handoff to " + projection)
+                finally:
+                    shell(receiver + "false")
+                time.sleep(0.3)
+                if not re.search(r"pack: " + re.escape(PACKAGE) + r" .*loss: none", shell("dumpsys audio")):
+                    raise SystemExit("Assistant did not regain focus after " + projection)
+                phrase("отмена")
+                if level() != initial:
+                    raise SystemExit("Volume not restored after focus loss")
+                print("Transient focus PASS", projection, flush=True)
                 subprocess.run([sys.executable, "-B", "tools/check_emulator_mic.py", AVD,
-                                "--projection", projection], check=True, timeout=150)
+                                "--projection", projection, "--commands", "10" if stress else "3"],
+                               check=True, timeout=300)
                 if level() != initial:
                     raise SystemExit("Music volume changed after " + projection)
                 print(projection, "PASS", flush=True)

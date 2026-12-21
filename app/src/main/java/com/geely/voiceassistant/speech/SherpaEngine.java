@@ -15,7 +15,10 @@ final class SherpaEngine implements SpeechEngine {
     private OnlineRecognizer recognizer;
     private OnlineStream stream;
     private boolean fresh;
-    private float[] samples = new float[0];
+    // The native decoder reads the complete array. Keep the normal frame separate
+    // so a longer wake prefix cannot evict it or leak samples into the next frame.
+    private final float[] frame = new float[1600];
+    private float[] prefix;
     private String lastPartial = "";
     private String lastError = "Движок sherpa-onnx ещё не запущен";
 
@@ -82,8 +85,10 @@ final class SherpaEngine implements SpeechEngine {
             return;
         }
         // acceptWaveform uses the array length, so the reused buffer must match this read.
-        if (samples.length != count) {
-            samples = new float[count];
+        float[] samples = frame;
+        if (count != frame.length) {
+            if (prefix == null || prefix.length != count) prefix = new float[count];
+            samples = prefix;
         }
         for (int i = 0; i < count; i++) {
             samples[i] = pcm[i] / 32768f;
@@ -140,10 +145,20 @@ final class SherpaEngine implements SpeechEngine {
 
     @Override
     public synchronized void stop() {
-        releaseStream();
-        if (recognizer != null) {
-            recognizer.release();
-            recognizer = null;
+        OnlineRecognizer previous = recognizer;
+        recognizer = null;
+        prefix = null;
+        try {
+            releaseStream();
+        } catch (RuntimeException | LinkageError failure) {
+            android.util.Log.w("GvaEngine", "Stream release failed", failure);
+        } finally {
+            if (previous != null) {
+                try { previous.release(); }
+                catch (RuntimeException | LinkageError failure) {
+                    android.util.Log.w("GvaEngine", "Recognizer release failed", failure);
+                }
+            }
         }
     }
 

@@ -21,9 +21,16 @@ final class OneOsRadio implements ServiceConnection {
     private static final int PLAY = 18, PAUSE = 19, STATUS = 21, PLAYING = 0x1001;
     private volatile IBinder manager;
     private boolean bound;
+    private Context owner;
+    private final android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable retry = () -> {
+        if (owner != null && !bound) start(owner);
+    };
 
     void start(Context context) {
         if (bound) return;
+        owner = context.getApplicationContext();
+        main.removeCallbacks(retry);
         try {
             Intent intent = new Intent().setClassName(SERVICE, SERVICE + ".OneOSApiService");
             bound = context.bindService(intent, this, Context.BIND_AUTO_CREATE);
@@ -33,15 +40,35 @@ final class OneOsRadio implements ServiceConnection {
     }
 
     void stop(Context context) {
+        owner = null;
+        main.removeCallbacks(retry);
+        unbind(context);
+    }
+
+    private void unbind(Context context) {
         manager = null;
-        if (bound) {
-            bound = false;
+        if (!bound) return;
+        bound = false;
+        try {
             context.unbindService(this);
+        } catch (IllegalArgumentException | SecurityException failure) {
+            Log.w("GvaRadio", "OneOS unbind failed", failure);
         }
     }
 
+    @Override public void onBindingDied(ComponentName name) {
+        if (owner == null) return;
+        unbind(owner);
+        main.removeCallbacks(retry);
+        main.postDelayed(retry, 1500);
+    }
+
+    @Override public void onNullBinding(ComponentName name) {
+        if (owner != null) unbind(owner);
+    }
+
     @Override public void onServiceConnected(ComponentName name, IBinder service) {
-        manager = service;
+        if (bound) manager = service;
     }
 
     @Override public void onServiceDisconnected(ComponentName name) {
@@ -72,15 +99,19 @@ final class OneOsRadio implements ServiceConnection {
             new SynchronousQueue<>(), r -> new Thread(r, "gva-radio-source"));
 
     boolean fmActive() {
-        if (manager == null) return false;
+        return currentSource() == FM;
+    }
+
+    int currentSource() {
+        if (manager == null) return -1;
         try {
-            return probe.submit(this::sourceId).get(25, TimeUnit.MILLISECONDS) == FM;
+            return probe.submit(this::sourceId).get(25, TimeUnit.MILLISECONDS);
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
         } catch (TimeoutException | ExecutionException | RejectedExecutionException unavailable) {
-            // Keep standard assistant focus when OneOS is slow or unavailable.
+            // A missing observation is not proof of a source switch.
         }
-        return false;
+        return -1;
     }
 
     private int sourceId() {

@@ -14,6 +14,14 @@ public class AudioPolicyTest {
         assertFalse(PcmStats.of(samples, samples.length).zero);
     }
 
+    @Test public void sourceSwitchGuardsRestoreButAbsenceIsNotASwitch() {
+        assertTrue(AudioPolicy.sourceChanged(3, 7));
+        assertTrue(AudioPolicy.sourceChanged(7, 2));
+        assertFalse(AudioPolicy.sourceChanged(7, 7));
+        assertFalse(AudioPolicy.sourceChanged(-1, 3));
+        assertFalse(AudioPolicy.sourceChanged(3, -1));
+    }
+
     @Test public void defaultUsesDuckRegardlessOfChannel() {
         for (int channel : new int[]{1,3}) {
             assertEquals(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK, AudioPolicy.duck(false, channel).gain());

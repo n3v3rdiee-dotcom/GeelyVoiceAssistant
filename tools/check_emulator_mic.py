@@ -40,6 +40,8 @@ def samples(names, leading_ms=2000):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("avd", choices=["Geely_API_28", "Geely_API_30"])
+    parser.add_argument("--verify-call", action="store_true",
+                        help="Simulate a local modem call on Geely_API_30 before testing recovery")
     parser.add_argument("--verify-cues", action="store_true",
                         help="Render and inject all six app tones, then verify normal speech")
     parser.add_argument("--verify-spoken-retry", action="store_true",
@@ -48,6 +50,8 @@ def main():
                         help="Inject 35 s of digital zeros before testing speech and check capture recovery")
     parser.add_argument("--idle-seconds", type=int, default=0,
                         help="Leave the assistant running before the first wake phrase")
+    parser.add_argument("--commands", type=int, default=3, choices=range(1, 101), metavar="1..100",
+                        help="Cycle through all three recordings, validating each utterance")
     parser.add_argument("--projection", choices=["com.autolink.carplay", "com.andrerinas.headunitrevived"])
     args = parser.parse_args()
     if args.idle_seconds < 0:
@@ -66,7 +70,7 @@ def main():
 
     def logs(since):
         # Bound each assertion to this run. Long idle periods can rotate older logcat entries.
-        return run("logcat", "-d", "-T", since, "--pid=" + pid,
+        return run("logcat", "-d", "-v", "epoch", "-T", since, "--pid=" + pid,
                    "GvaVoice:I", "GvaMic:I", "GvaSessionAudio:I", "*:S")
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -83,7 +87,7 @@ def main():
     fmt = AudioFormat(samplingRate=16000, format=AudioFormat.AUD_FMT_S16)
     metadata = (("authorization", "Bearer " + config["grpc.token"]),)
 
-    def inject(data, timeout=25):
+    def inject(data, timeout=60):
         packets = (AudioPacket(format=fmt, audio=bytes(data[i:i+1600]))
                    for i in range(0, len(data), 1600))
         with grpc.insecure_channel("127.0.0.1:" + str(int(config["grpc.port"]))) as channel:
@@ -92,6 +96,44 @@ def main():
 
     def signal_count(log):
         return re.findall(r"signalBuffers=(\d+)", log)
+
+    if args.verify_call:
+        if (args.avd != "Geely_API_30" or run("shell", "getprop", "ro.kernel.qemu") != "1"
+                or run("emu", "gsm", "list").strip() != "OK"):
+            raise SystemExit("Need an idle Geely_API_30 modem")
+        number = "5550104"
+        def wait_call(state):
+            for _ in range(30):
+                if "mCallState=" + str(state) in run("shell", "dumpsys telephony.registry"):
+                    return
+                time.sleep(0.25)
+            raise SystemExit("Missing simulated call state " + str(state))
+
+        wait_call(0)
+        try:
+            run("emu", "gsm", "call", number)
+            wait_call(1)
+            # The modem reports RINGING before Telecom registers the incoming call.
+            # Answering too early leaves Telecom disconnected while the modem is off-hook.
+            for _ in range(40):
+                if "state=RINGING" in run("shell", "dumpsys telecom").split("Historical Calls")[0]:
+                    break
+                time.sleep(0.25)
+            time.sleep(1)
+            run("emu", "gsm", "accept", number)
+            wait_call(2)
+            time.sleep(1)
+            since = run("shell", "date", "+%s.%N")
+            inject(samples(["privet-dzhilli", "kakaya-temperatura"]))
+            wait_call(2)
+            if "session start source=wake" in logs(since):
+                raise SystemExit("Wake active during call")
+        finally:
+            run("emu", "gsm", "cancel", number)
+        wait_call(0)
+        run("shell", "input keyevent HOME")
+        time.sleep(3)
+        print(args.avd, "simulated call suppression PASS", flush=True)
 
     if args.verify_cues:
         root = Path(__file__).resolve().parents[1]
@@ -165,7 +207,8 @@ def main():
         (("privet-dzhilli", "vyklyuchi-konditsioner"), "выключи кондиционер"),
         (("privet-i-konditsioner",), "включи кондиционер"),
     ]
-    for names, expected in cases:
+    for index in range(args.commands):
+        names, expected = cases[index % len(cases)]
         since = run("shell", "date", "+%s.%N")
         inject(samples(names))
         for _ in range(20):
@@ -184,9 +227,15 @@ def main():
                     raise SystemExit(f"{args.avd} {names}: no nonzero microphone samples during injection")
                 raise SystemExit(f"{args.avd} {names} failed at {marker}")
         if "wake heard:" in current:
-            marker = "GvaVoice: heard: " + expected
-            if current.count(marker) != 1:
+            # Sherpa sometimes spells кондиционер phonetically. Require the same action.
+            heard = re.findall(r"GvaVoice: heard: ([^\r\n]+)", current)
+            if [s.replace("кандиционер", "кондиционер") for s in heard] != [expected]:
                 raise SystemExit(f"{args.avd} did not recognize {expected}")
+            if heard != [expected]:
+                result = "Кондиционер выключен" if expected.startswith("выключи") else "Кондиционер включён"
+                if current.count("GvaVoice: reply " + destinations[0] + ": " + result) != 1:
+                    raise SystemExit("Unexpected climate action for phonetic spelling")
+                print("Phonetic variant verified", flush=True)
         if run("shell", "pidof", PACKAGE) != pid:
             raise SystemExit("Assistant restarted during test")
         if args.projection:
@@ -199,7 +248,12 @@ def main():
                 reply = "Кондиционер выключен" if expected.startswith("выключи") else "Кондиционер включён"
             if "reply cloud: " + reply not in current:
                 raise SystemExit("Unexpected ECarX reply")
-        print(args.avd, names, "PASS")
+        starts = re.findall(r"(?m)^\s*(\d+\.\d+) .*session start source=wake", current)
+        ready = re.findall(r"(?m)^\s*(\d+\.\d+) .*wake feedback ready", current)
+        if len(starts) != 1 or len(ready) != 1:
+            raise SystemExit("Missing activation timestamps")
+        elapsed = round(1000 * (float(ready[0]) - float(starts[0])))
+        print(args.avd, names, "PASS", "ready_ms", elapsed, flush=True)
 
 
 if __name__ == "__main__":

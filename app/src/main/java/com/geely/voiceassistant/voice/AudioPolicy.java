@@ -19,6 +19,10 @@ final class AudioPolicy {
         return channel == AudioManager.STREAM_MUSIC ? Focus.MUSIC : Focus.VOICE;
     }
 
+    static boolean sourceChanged(int before, int now) {
+        return before >= 0 && now >= 0 && before != now;
+    }
+
     static boolean mayResume(int state, boolean otherPlaying, boolean present) {
         return present && !otherPlaying && state == PlaybackState.STATE_PAUSED;
     }

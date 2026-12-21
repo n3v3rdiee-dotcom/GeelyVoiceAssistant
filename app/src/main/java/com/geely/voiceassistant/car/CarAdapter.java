@@ -32,6 +32,7 @@ public final class CarAdapter {
     public void connectRadio() { radio.start(context); }
     public void disconnectRadio() { radio.stop(context); }
     public boolean fmActive() { return radio.fmActive(); }
+    public int audioSourceId() { return radio.currentSource(); }
     public String audioSource() { return radio.source(); }
     public RadioResult radioPlayback(boolean play) { return radio.control(play); }
 
@@ -51,6 +52,7 @@ public final class CarAdapter {
     private Method getSensorEvent;
     private int monjaroLastAmbienceColor;
     private boolean probed;
+    private long nextEmptyProbe;
     private boolean available;
     private final ProbeRetry probeRetry = new ProbeRetry();
 
@@ -72,8 +74,16 @@ public final class CarAdapter {
         Float fuel = readFuel();
         Float range = readRange();
         if (cabin == null && fuel == null && range == null) {
+            // Retry discovery on the next status request without blocking other car commands.
+            long now = SystemClock.elapsedRealtime();
+            if (available && now >= nextEmptyProbe) {
+                nextEmptyProbe = now + ProbeRetry.DEFAULT_GAP_MS;
+                available = false;
+            }
+            Diagnostics.record(Event.ECARX_UNAVAILABLE);
             return new Outcome(false, UNAVAILABLE);
         }
+        nextEmptyProbe = 0;
         StringBuilder text = new StringBuilder();
         if (cabin != null) {
             text.append("В салоне ").append(Math.round(cabin)).append("°");
@@ -183,14 +193,14 @@ public final class CarAdapter {
             try {
                 getZonedFloat = function.getMethod("getCustomizeFunctionValue", int.class, int.class);
                 setZonedFloat = function.getMethod("setCustomizeFunctionValue", int.class, int.class, float.class);
-            } catch (Throwable ignored) {
+            } catch (NoSuchMethodException | SecurityException ignored) {
                 getZonedFloat = null;
                 setZonedFloat = null;
             }
             getSensor = sensor.getMethod("getSensorLatestValue", int.class);
             try {
                 getSensorEvent = sensor.getMethod("getSensorEvent", int.class);
-            } catch (Throwable ignored) {
+            } catch (NoSuchMethodException | SecurityException ignored) {
                 getSensorEvent = null;
             }
             available = functions != null;
@@ -199,7 +209,7 @@ public final class CarAdapter {
             } else {
                 probeRetry.fail(now);
             }
-        } catch (Throwable error) {
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
             Diagnostics.record(Event.ECARX_UNAVAILABLE);
             Log.i(TAG, "ECarX API absent");
             available = false;
@@ -347,13 +357,25 @@ public final class CarAdapter {
         }
     }
 
+    private void invalidateDeadService(Throwable failure) {
+        // Do not retry writes. A disconnected binder may have applied the command already.
+        if (failure instanceof java.lang.reflect.InvocationTargetException) failure = failure.getCause();
+        if (failure instanceof android.os.DeadObjectException || failure instanceof IllegalStateException
+                || failure instanceof LinkageError) {
+            available = false;
+            probeRetry.fail(SystemClock.elapsedRealtime());
+            Diagnostics.record(Event.ECARX_UNAVAILABLE);
+        }
+    }
+
     private Integer readInt(int property, int area) {
         try {
             Object value = area == 0
                     ? getInt.invoke(functions, property)
                     : getZonedInt.invoke(functions, property, area);
             return value instanceof Number ? ((Number) value).intValue() : null;
-        } catch (Throwable error) {
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
+            invalidateDeadService(error);
             return null;
         }
     }
@@ -364,7 +386,8 @@ public final class CarAdapter {
                     ? setInt.invoke(functions, property, value)
                     : setZonedInt.invoke(functions, property, area, value);
             return !(result instanceof Boolean) || (Boolean) result;
-        } catch (Throwable error) {
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
+            invalidateDeadService(error);
             return false;
         }
     }
@@ -390,7 +413,8 @@ public final class CarAdapter {
                     ? setZonedFloat.invoke(functions, property, area, value)
                     : setFloat.invoke(functions, property, value);
             return !(result instanceof Boolean) || (Boolean) result;
-        } catch (Throwable error) {
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
+            invalidateDeadService(error);
             return false;
         }
     }
@@ -401,7 +425,8 @@ public final class CarAdapter {
                     ? getZonedFloat.invoke(functions, property, area)
                     : getFloat.invoke(functions, property);
             return value instanceof Number ? ((Number) value).floatValue() : null;
-        } catch (Throwable error) {
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
+            invalidateDeadService(error);
             return null;
         }
     }
@@ -410,7 +435,8 @@ public final class CarAdapter {
         try {
             Object value = getSensor.invoke(sensors, sensor);
             return value instanceof Number ? ((Number) value).floatValue() : null;
-        } catch (Throwable error) {
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
+            invalidateDeadService(error);
             return null;
         }
     }
@@ -422,7 +448,8 @@ public final class CarAdapter {
         try {
             Object value = getSensorEvent.invoke(sensors, sensor);
             return value instanceof Number ? ((Number) value).intValue() : null;
-        } catch (Throwable error) {
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
+            invalidateDeadService(error);
             return null;
         }
     }

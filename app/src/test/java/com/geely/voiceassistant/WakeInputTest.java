@@ -46,6 +46,17 @@ public class WakeInputTest {
         Assert.assertArrayEquals(new short[]{80}, engine.last);
     }
 
+    @Test public void measuredPeakMatchesOriginalAtSilenceBoundaryAndAfterCall() {
+        WakeInput measured = new WakeInput();
+        Recorder other = new Recorder();
+        for (int value : new int[]{0, 16, -16, -17, 0, 1, -32768, 32767}) {
+            short[] frame = {0, (short) value, 0};
+            Assert.assertEquals(input.accept(engine, frame, 3), measured.accept(other, frame, 3, Math.abs(value)));
+            Assert.assertArrayEquals(engine.last, other.last);
+            if (value == 1) { measured.clear(); input.clear(); }
+        }
+    }
+
     private static final class Recorder implements SpeechEngine {
         short[] last;
         public void accept(short[] samples, int count) { last = Arrays.copyOf(samples, count); }

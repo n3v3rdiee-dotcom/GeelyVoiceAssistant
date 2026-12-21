@@ -7,6 +7,22 @@ import org.junit.Assert;
 import org.junit.Test;
 
 public class BackupCodecTest {
+    @Test public void previousProfileWithScriptsAliasesAndWidgetStillValid() throws Exception {
+        JSONObject settings = new JSONObject().put("experimental_duck", true)
+                .put("command_aliases", new JSONObject().put("холодно", "включи обогрев").toString());
+        JSONObject script = new JSONObject().put("id", "s1").put("phrase", "начинаем поездку")
+                .put("steps", new JSONArray().put("домой").put("плей"));
+        JSONObject profile = new JSONObject().put("format", BackupCodec.FORMAT).put("version", 1)
+                .put("settings", settings).put("scripts", new JSONArray().put(script))
+                .put("gva_widget", new JSONObject().put("opacity", 80));
+        JSONObject imported = new JSONObject(profile.toString());
+        Assert.assertTrue(BackupCodec.valid(imported));
+        Assert.assertEquals(settings.getString("command_aliases"),
+                BackupCodec.allowedSettings(imported.getJSONObject("settings")).getString("command_aliases"));
+        Assert.assertEquals(2, imported.getJSONArray("scripts").getJSONObject(0).getJSONArray("steps").length());
+        Assert.assertEquals(80, imported.getJSONObject("gva_widget").getInt("opacity"));
+    }
+
     @Test
     public void malformedPreferenceTypesCannotReachSharedPreferences() throws Exception {
         JSONObject root = new JSONObject().put("format", BackupCodec.FORMAT).put("version", 1);

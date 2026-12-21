@@ -391,8 +391,11 @@ public final class AssistantService extends Service {
                 }
             }
         } finally {
-            if (session) {
-                endSession();
+            try {
+                endSessionIfActive();
+            } catch (RuntimeException failure) {
+                Diagnostics.record(Event.SESSION_ERROR);
+                Log.w(TAG, "Session teardown failed", failure);
             }
             clearWakeTail();
             if (mic != null) {
@@ -419,7 +422,9 @@ public final class AssistantService extends Service {
     private long step(short[] buffer, long nextDiagnostic) {
         drainQueue();
         int read;
-        if (liveWav != null) {
+        boolean injected = liveWav != null;
+        boolean wakeEnabled = settings.wakeEnabled();
+        if (injected) {
             read = nextLiveWav(buffer);
             VoiceChain.noteMic(true, read, 3, mic == null ? 0 : mic.rms(), mic == null ? 0 : mic.peak(), "",
                     com.geely.voiceassistant.voice.PcmStats.of(buffer, read));
@@ -472,7 +477,7 @@ public final class AssistantService extends Service {
             read = mic.read(buffer);
             if (!running) return nextDiagnostic;
             publishMic();
-            if (recoverStalledMic(read)) return nextDiagnostic;
+            if (recoverStalledMic(read, wakeEnabled)) return nextDiagnostic;
             if (read < 0) {
                 endSessionIfActive();
                 discardInterruptedWake();
@@ -492,7 +497,7 @@ public final class AssistantService extends Service {
         publishStatus();
         if (session) sessionAudio.verifyDuck();
         if (wakePreview && (SystemClock.elapsedRealtime() >= sessionDeadline
-                || !settings.wakeEnabled() || pausedWake())) {
+                || !wakeEnabled || pausedWake())) {
             endSession();
             return nextDiagnostic;
         }
@@ -511,8 +516,9 @@ public final class AssistantService extends Service {
                 if (!debugSession) {
                     followSession(buffer, read);
                 }
-            } else if (wakePreview || (settings.wakeEnabled() && !pausedWake())) {
-                if (wakeInput.accept(engine, buffer, read)) {
+            } else if (wakePreview || (wakeEnabled && !pausedWake())) {
+                if (injected ? wakeInput.accept(engine, buffer, read)
+                        : wakeInput.accept(engine, buffer, read, mic.peak())) {
                     heard = engine.partial();
                     endpoint = engine.endpoint();
                     VoiceChain.noteDecode(heard, endpoint);
@@ -701,8 +707,9 @@ public final class AssistantService extends Service {
         if (!timedOut && !ended) {
             return;
         }
-        if (settings.resultDelayMs() > 0) {
-            long until = SystemClock.elapsedRealtime() + settings.resultDelayMs();
+        int delay = settings.resultDelayMs();
+        if (delay > 0) {
+            long until = SystemClock.elapsedRealtime() + delay;
             while (running && !toggle.cancelled()) {
                 long remaining = until - SystemClock.elapsedRealtime();
                 if (remaining <= 0) {
@@ -753,7 +760,7 @@ public final class AssistantService extends Service {
         }
     }
 
-    private boolean recoverStalledMic(int read) {
+    private boolean recoverStalledMic(int read, boolean wakeEnabled) {
         if (awaitingSignal && read > 0 && mic.peak() > 0) {
             awaitingSignal = false;
             usage.recovery(true);
@@ -761,7 +768,7 @@ public final class AssistantService extends Service {
             Log.i(TAG, "microphone signal returned");
         }
         boolean idle = running && !session && !cachedSilenced && !cachedCall && !cachedNamedRecorder
-                && !cachedPassenger && settings.wakeEnabled();
+                && !cachedPassenger && wakeEnabled;
         MicWatchdog.Reason reason = watchdog.observe(SystemClock.elapsedRealtime(), read, mic.peak(), idle);
         if (reason == MicWatchdog.Reason.NONE) return false;
 
