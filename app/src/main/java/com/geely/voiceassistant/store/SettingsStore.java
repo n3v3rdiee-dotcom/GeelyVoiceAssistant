@@ -1,6 +1,7 @@
 package com.geely.voiceassistant.store;
 
 import android.content.Context;
+import com.geely.voiceassistant.voice.EffectControl;
 import android.content.SharedPreferences;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -90,20 +91,19 @@ public final class SettingsStore {
         prefs.edit().putInt("command_gap_ms", clamp(value, 0, 3000)).apply();
     }
 
-    public boolean noiseSuppress() {
-        return prefs.getBoolean("noise_suppress", true);
+    public int noiseMode() { return effectMode("noise_suppress"); }
+    public int echoMode() { return effectMode("echo_cancel"); }
+
+    private int effectMode(String key) {
+        return EffectControl.mode(prefs.getInt(key + "_mode", -1), prefs.getBoolean(key, true));
     }
 
-    public void setNoiseSuppress(boolean value) {
-        prefs.edit().putBoolean("noise_suppress", value).apply();
-    }
+    public void setNoiseMode(int mode) { saveEffect("noise_suppress", mode); }
+    public void setEchoMode(int mode) { saveEffect("echo_cancel", mode); }
 
-    public boolean echoCancel() {
-        return prefs.getBoolean("echo_cancel", true);
-    }
-
-    public void setEchoCancel(boolean value) {
-        prefs.edit().putBoolean("echo_cancel", value).apply();
+    private void saveEffect(String key, int mode) {
+        int value = EffectControl.mode(mode, true);
+        prefs.edit().putInt(key + "_mode", value).putBoolean(key, value != EffectControl.OFF).apply();
     }
 
     public boolean ttsEnabled() {
@@ -230,9 +230,6 @@ public final class SettingsStore {
     }
 
     public int speechVolume() { return clamp(prefs.getInt("speech_volume", 100), 1, 100); }
-    public boolean experimentalDuck() { return prefs.getBoolean("experimental_duck", false); }
-
-    public int duckPercent() { return clamp(prefs.getInt("duck_percent", 67), 10, 90); }
     public int replyMode() { return clamp(prefs.getInt("reply_mode", 0), 0, 3); }
 
     public boolean autostart() {

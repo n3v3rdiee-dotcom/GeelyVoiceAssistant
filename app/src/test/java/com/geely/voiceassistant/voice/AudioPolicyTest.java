@@ -22,19 +22,17 @@ public class AudioPolicyTest {
         assertFalse(AudioPolicy.sourceChanged(3, -1));
     }
 
-    @Test public void defaultUsesDuckRegardlessOfChannel() {
-        for (int channel : new int[]{1,3}) {
-            assertEquals(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK, AudioPolicy.duck(false, channel).gain());
-            assertFalse(AudioPolicy.duck(false, channel).systemOnly());
-        }
+    @Test public void pauseKeepsSeparateFocusPolicy() {
+        assertFalse(AudioPolicy.Focus.PAUSE.systemOnly());
+        assertEquals(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT, AudioPolicy.Focus.PAUSE.gain());
     }
 
-    @Test public void experimentalUsesTransientFocusWithoutVolumeWrites() {
-        assertEquals(AudioPolicy.Focus.VOICE, AudioPolicy.duck(true, 1));
-        assertEquals(AudioPolicy.Focus.MUSIC, AudioPolicy.duck(true, 3));
+    @Test public void duckUsesTransientFocusWithoutVolumeWrites() {
+        assertEquals(AudioPolicy.Focus.VOICE, AudioPolicy.duck(1));
+        assertEquals(AudioPolicy.Focus.MUSIC, AudioPolicy.duck(3));
         for (int channel : new int[]{1,3}) {
-            assertTrue(AudioPolicy.duck(true, channel).systemOnly());
-            assertEquals(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT, AudioPolicy.duck(true, channel).gain());
+            assertTrue(AudioPolicy.duck(channel).systemOnly());
+            assertEquals(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT, AudioPolicy.duck(channel).gain());
         }
     }
 

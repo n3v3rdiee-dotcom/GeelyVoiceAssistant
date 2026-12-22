@@ -34,8 +34,6 @@ public final class SessionAudio {
     public static String lastFocus() { return lastFocus; }
     private static volatile String lastDuck = "не запрашивалось";
     public static String lastDuck() { return lastDuck; }
-    private long verifyAt;
-    private int afterWrite;
     private static volatile String lastReturn = "нет данных";
     public static String lastReturn() { return lastReturn; }
     private boolean held;
@@ -81,12 +79,6 @@ public final class SessionAudio {
         if (!held) return false;
         preview = true;
         arm(3000);
-        long token = lease;
-        TIMER.schedule(() -> {
-            synchronized (this) {
-                if (token == lease && preview) verifyDuck();
-            }
-        }, 220, java.util.concurrent.TimeUnit.MILLISECONDS);
         return true;
     }
 
@@ -101,10 +93,9 @@ public final class SessionAudio {
     public synchronized void extend() {
         if (held && !preview) arm(45000);
     }
-    private boolean marked;
     private static final String RECOVERY = "duck_recovery";
 
-    // A process killed during ducking cannot safely restore a different route on restart.
+    // Only older versions wrote a temporary volume. Preserve their upgrade warning.
     // Detect a remaining temporary level, never raise the stream from this check.
     public static void checkInterrupted(Context app) {
         var prefs = app.getSharedPreferences(RECOVERY, Context.MODE_PRIVATE);
@@ -136,7 +127,6 @@ public final class SessionAudio {
 
     private final CarAdapter car;
     private boolean radioPaused;
-    private final VolumeHold volume = new VolumeHold();
 
     public SessionAudio(Context context, CarAdapter car) {
         this.car = car;
@@ -171,33 +161,11 @@ public final class SessionAudio {
                     }
                 }
             } else {
-                Focus policy = AudioPolicy.duck(settings.experimentalDuck(), settings.audioChannel());
-                if (policy.systemOnly()) beforeFocus = select(false);
+                Focus policy = AudioPolicy.duck(settings.audioChannel());
+                beforeFocus = select(false);
                 requestFocus(policy);
-                if (policy.systemOnly()) {
-                    lastDuck = "экспериментальное, уровень определяет система";
-                    Diagnostics.record(Event.AUDIO_HELD);
-                    Log.i(TAG, "system duck " + policy + " " + lastFocus);
-                    return;
-                }
-
-                lastDuck = "фиксированная громкость или звук выключен";
-                // Some head units grant focus but do not attenuate their native player.
-                if (!audio.isVolumeFixed() && !audio.isStreamMute(AudioManager.STREAM_MUSIC)) {
-                    int stream = AudioManager.STREAM_MUSIC;
-                    int initial = audio.getStreamVolume(stream);
-                    int target = volume.lower(initial, audio.getStreamMinVolume(stream), settings.duckPercent());
-                    lastDuck = "музыка " + initial + (target < 0 ? " (минимум)" : " → " + target);
-                    if (target >= 0) {
-                        audio.setStreamVolume(stream, target, 0);
-                        marked = true;
-                        context.getSharedPreferences(RECOVERY, Context.MODE_PRIVATE).edit()
-                                .putInt("temporary", target).apply();
-                        afterWrite = audio.getStreamVolume(stream);
-                        lastDuck += ", сразу " + afterWrite;
-                        verifyAt = SystemClock.elapsedRealtime() + 200;
-                    }
-                }
+                lastDuck = "уровень определяет система";
+                Log.i(TAG, "system duck " + policy + " " + lastFocus);
             }
         } catch (RuntimeException failure) {
             Diagnostics.record(Event.AUDIO_ERROR);
@@ -205,54 +173,6 @@ public final class SessionAudio {
         }
         Diagnostics.record(Event.AUDIO_HELD);
         Log.i(TAG, "other audio held mode=" + mode + " radioPaused=" + radioPaused);
-    }
-
-    public synchronized void verifyDuck() {
-        if (verifyAt == 0 || SystemClock.elapsedRealtime() < verifyAt) return;
-        verifyAt = 0;
-        try {
-            int stream = AudioManager.STREAM_MUSIC;
-            int current = audio.getStreamVolume(stream);
-            int target = volume.retryTarget(afterWrite, current);
-            if (target >= 0 && !changedSource() && !audio.isVolumeFixed() && !audio.isStreamMute(stream)
-                    && audio.getStreamVolume(stream) == current) {
-                audio.setStreamVolume(stream, target, 0);
-                current = audio.getStreamVolume(stream);
-                lastDuck += ", повтор";
-                Diagnostics.record(Event.DUCK_RETRY);
-            }
-            lastDuck += ", при проверке " + current;
-            Log.i(TAG, lastDuck);
-        } catch (RuntimeException unavailable) {
-            Diagnostics.record(Event.AUDIO_ERROR);
-        }
-    }
-
-    public synchronized void restoreVolume() {
-        verifyAt = 0;
-        if (audio == null || !held) return;
-        try {
-            int stream = AudioManager.STREAM_MUSIC;
-            boolean switched = marked && changedSource();
-            int current = audio.isStreamMute(stream) ? -1 : audio.getStreamVolume(stream);
-            int original = volume.release(switched ? -1 : current);
-            if (switched) lastDuck += ", источник изменился";
-            if (original >= 0) audio.setStreamVolume(stream, original, 0);
-            if (marked) {
-                lastDuck += ", перед возвратом " + current + (original >= 0
-                        ? ", после " + audio.getStreamVolume(stream) : " (без изменения)");
-                marked = false;
-                context.getSharedPreferences(RECOVERY, Context.MODE_PRIVATE).edit().remove("temporary").apply();
-            }
-        } catch (RuntimeException failure) {
-            volume.release(-1);
-            Diagnostics.record(Event.AUDIO_ERROR);
-            Log.w(TAG, "volume restore failed", failure);
-            if (marked) {
-                marked = false;
-                checkInterrupted(context);
-            }
-        }
     }
 
     /** A spoken playback command takes precedence over resuming a temporary pause. */
@@ -291,7 +211,6 @@ public final class SessionAudio {
         if (expiry != null) expiry.cancel(false);
         expiry = null;
         preview = false;
-        restoreVolume();
         abandonFocus();
         if ((radioPaused || paused != null || mediaKeyPaused) && changedSource()) {
             radioPaused = mediaKeyPaused = false;
@@ -352,7 +271,6 @@ public final class SessionAudio {
                     case VOICE -> "выдан, голосовой канал";
                     case MUSIC -> "выдан, канал музыки";
                     case PAUSE -> "выдан для паузы";
-                    case DUCK -> "выдан для приглушения";
                 };
             } else if (result == AudioManager.AUDIOFOCUS_REQUEST_DELAYED) {
                 focusRequest = request;
@@ -377,11 +295,9 @@ public final class SessionAudio {
         } else if (change < 0) {
             lastFocus = change == AudioManager.AUDIOFOCUS_LOSS ? "потерян" : "временно уступлен";
             Diagnostics.record(Event.FOCUS_LOST);
-            verifyAt = 0;
             if (change == AudioManager.AUDIOFOCUS_LOSS) {
                 beforeFocus = null;
                 mediaKeyPaused = false;
-                restoreVolume();
                 abandonFocus();
             }
         }

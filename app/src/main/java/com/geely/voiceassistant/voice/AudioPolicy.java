@@ -5,17 +5,15 @@ import android.media.session.PlaybackState;
 
 final class AudioPolicy {
     enum Focus {
-        DUCK, PAUSE, VOICE, MUSIC;
+        PAUSE, VOICE, MUSIC;
 
         boolean systemOnly() { return this == VOICE || this == MUSIC; }
         int gain() {
-            return this == DUCK ? AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
-                    : AudioManager.AUDIOFOCUS_GAIN_TRANSIENT;
+            return AudioManager.AUDIOFOCUS_GAIN_TRANSIENT;
         }
     }
 
-    static Focus duck(boolean experimental, int channel) {
-        if (!experimental) return Focus.DUCK;
+    static Focus duck(int channel) {
         return channel == AudioManager.STREAM_MUSIC ? Focus.MUSIC : Focus.VOICE;
     }
 

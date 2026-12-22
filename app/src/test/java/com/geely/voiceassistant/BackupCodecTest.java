@@ -7,6 +7,39 @@ import org.junit.Assert;
 import org.junit.Test;
 
 public class BackupCodecTest {
+    @Test public void effectSettingsValidateAndSurviveExport() throws Exception {
+        for (String key : new String[]{"echo_cancel", "noise_suppress"}) {
+            JSONObject settings = new JSONObject().put(key, false);
+            JSONObject root = new JSONObject().put("format", BackupCodec.FORMAT)
+                    .put("version", 1).put("settings", settings);
+            Assert.assertTrue(BackupCodec.valid(root));
+            for (int mode = 0; mode <= 2; mode++) {
+                settings.put(key + "_mode", mode);
+                Assert.assertTrue(BackupCodec.valid(root));
+                Assert.assertEquals(mode, BackupCodec.allowedSettings(settings).getInt(key + "_mode"));
+            }
+            for (Object bad : new Object[]{-1, 3, true, "1", 1.5}) {
+                settings.put(key + "_mode", bad);
+                Assert.assertFalse(BackupCodec.valid(root));
+            }
+        }
+    }
+
+    @Test public void obsoleteDuckControlsNeverOverrideTheSavedMode() throws Exception {
+        for (String mode : new String[]{"duck", "pause", "off"}) {
+            for (boolean experimental : new boolean[]{false, true}) {
+                JSONObject settings = new JSONObject().put("other_audio_mode", mode)
+                        .put("experimental_duck", experimental).put("duck_percent", 67);
+                Assert.assertTrue(BackupCodec.valid(new JSONObject().put("format", BackupCodec.FORMAT)
+                        .put("version", 1).put("settings", settings)));
+                JSONObject restored = BackupCodec.allowedSettings(settings);
+                Assert.assertEquals(mode, restored.getString("other_audio_mode"));
+                Assert.assertFalse(restored.has("experimental_duck"));
+                Assert.assertFalse(restored.has("duck_percent"));
+            }
+        }
+    }
+
     @Test public void previousProfileWithScriptsAliasesAndWidgetStillValid() throws Exception {
         JSONObject settings = new JSONObject().put("experimental_duck", true)
                 .put("command_aliases", new JSONObject().put("холодно", "включи обогрев").toString());

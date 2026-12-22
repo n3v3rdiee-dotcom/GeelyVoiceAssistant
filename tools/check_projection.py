@@ -44,7 +44,7 @@ def build(root, package):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--stress", action="store_true", help="Extended validation, one run per duck mode")
+    parser.add_argument("--stress", action="store_true", help="Extended focus, media and projection validation")
     stress = parser.parse_args().stress
     config = discover(AVD)
     def adb(*args):
@@ -98,23 +98,21 @@ def main():
             initial = level()
             if initial < 2:
                 raise SystemExit("Music volume too low to test ducking")
-            prefs = shell("run-as " + PACKAGE + " cat shared_prefs/gva_settings.xml")
-            experimental = 'name="experimental_duck" value="true"' in prefs
             cycles = 30 if stress else 3
             for cycle in range(cycles):
                 shell("su 0 am start-foreground-service -n " + PACKAGE + "/.AssistantService -a listen")
                 time.sleep(0.8)
                 reduced = level()
-                if experimental and not re.search(r"pack: " + re.escape(PACKAGE) + r" .*gain: GAIN_TRANSIENT ", shell("dumpsys audio")):
+                if not re.search(r"pack: " + re.escape(PACKAGE) + r" .*gain: GAIN_TRANSIENT ", shell("dumpsys audio")):
                     raise SystemExit("Missing transient audio focus")
                 phrase("отмена")
-                if (reduced != initial if experimental else not 0 < reduced < initial) or level() != initial:
+                if reduced != initial or level() != initial:
                     raise SystemExit("Radio duck/restore failed on cycle " + str(cycle + 1))
                 print("FM", initial, "->", reduced, "->", initial, flush=True)
             radio = adb("logcat", "-d", "-T", start, "-s", "GvaTestRadio:I")
             if "PAUSE" in radio or "PLAY" in radio:
                 raise SystemExit("Duck mode changed radio playback")
-            marker = "system duck" if experimental else "при проверке"
+            marker = "system duck"
             if adb("logcat", "-d", "-T", start, "-s", "GvaSessionAudio:I").count(marker) < cycles:
                 raise SystemExit("Missing volume checks")
             phrase("пауза")
@@ -139,18 +137,12 @@ def main():
             shell("su 0 am start-foreground-service -n " + PACKAGE + "/.AssistantService -a listen")
             time.sleep(0.65)
             temporary = level()
-            try:
-                shell(service + " --ei source 7")
-                time.sleep(0.35)
-                phrase("отмена")
-                if level() != temporary or (not experimental and temporary >= initial):
-                    raise SystemExit("Source switch changed the destination volume")
-                print("FM -> projection PASS", flush=True)
-            finally:
-                if level() == temporary and temporary != initial:
-                    shell("cmd media_session volume --stream 3 --set " + str(initial))
-            if level() != initial:
-                raise SystemExit("Test volume not restored")
+            shell(service + " --ei source 7")
+            time.sleep(0.35)
+            phrase("отмена")
+            if level() != initial or temporary != initial:
+                raise SystemExit("Source switch changed the destination volume")
+            print("FM -> projection PASS", flush=True)
             if stress:
                 shell("input keyevent HOME")
                 subprocess.run([sys.executable, "-B", "tools/check_emulator_mic.py", AVD,

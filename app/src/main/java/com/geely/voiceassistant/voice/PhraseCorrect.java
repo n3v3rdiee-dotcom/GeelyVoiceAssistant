@@ -30,7 +30,13 @@ public final class PhraseCorrect {
     }
 
     public static String fix(String phrase) {
-        return replaceKnown(PhraseSplit.normalize(phrase));
+        String text = PhraseSplit.normalize(phrase);
+        // Folding controls the pair. Never broaden an explicit side or a search query.
+        return switch (text) {
+            case "сложи зеркало", "сложить зеркало", "сложить зеркала" -> "сложи зеркала";
+            case "разложи зеркало", "разложить зеркало", "разложить зеркала" -> "разложи зеркала";
+            default -> replaceKnown(text);
+        };
     }
 
     private static String replaceKnown(String text) {

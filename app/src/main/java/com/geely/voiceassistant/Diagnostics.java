@@ -26,12 +26,12 @@ public final class Diagnostics {
         LOG_ON, LOG_OFF, LOG_EXPIRED, PROCESS_START, SERVICE_CREATED, SERVICE_STOPPED, START_BLOCKED,
         FOREGROUND_BLOCKED, MIC_PERMISSION_MISSING, MIC_STARTED, MIC_STOPPED, MIC_ERROR, MIC_ZERO_PCM, MIC_EMPTY_READS, MIC_SIGNAL_RETURNED,
         WAKE_PAUSED_CALL, WAKE_PAUSED_RECORDER, WAKE_PAUSED_PASSENGER, WAKE_AVAILABLE, MIC_SILENCED,
-        ENGINE_READY, ENGINE_ERROR, WORKER_ERROR, WORKER_STOPPED,
+        ENGINE_READY, ENGINE_ERROR, ASR_RECHECK, ASR_CONFLICT, ASR_UNVERIFIED, MIC_CLIPPED, WORKER_ERROR, WORKER_STOPPED,
         WAKE_PREVIEW, WAKE_CONFIRMED, WAKE_REJECTED, BUTTON_START, DEBUG_START,
         SESSION_ERROR, SESSION_END, TIMEOUT, CANCELLED, COMMAND_ERROR, NO_MATCH,
         COMMAND_OK, COMMAND_FAILED, MODULE_DISABLED, CAR, PLAYER, NAVIGATION, CALLS,
         BROWSER, YANDEX, SCRIPTS, SHORTCUTS, OTHER_MODULE, CAR_BLOCKED, ECARX_UNAVAILABLE,
-        ECARX_WRITE_FAILED, FOCUS_GRANTED, AUDIO_HELD, AUDIO_RELEASED, AUDIO_SOURCE_CHANGED, AUDIO_TIMEOUT, DUCK_RETRY, FOCUS_LOST, FOCUS_GAINED, FOCUS_DELAYED, FOCUS_DENIED, AUDIO_ERROR,
+        ECARX_WRITE_FAILED, FOCUS_GRANTED, AUDIO_HELD, AUDIO_RELEASED, AUDIO_SOURCE_CHANGED, AUDIO_TIMEOUT, FOCUS_LOST, FOCUS_GAINED, FOCUS_DELAYED, FOCUS_DENIED, AUDIO_ERROR,
         TTS_READY, TTS_FAILED, TTS_SPOKEN, NOTIFICATION_REPLY
     }
 
@@ -250,7 +250,7 @@ public final class Diagnostics {
                 + " assistant=" + settings.assistantEnabled() + " wake=" + settings.wakeEnabled()
                 + " mic=" + state.recording + " engine=" + state.engineReady
                 + " tts=" + settings.ttsEnabled() + " channel=" + settings.audioChannel()
-                + " audio=" + settings.otherAudioMode() + " experimentalDuck=" + settings.experimentalDuck() + "\n";
+                + " audio=" + settings.otherAudioMode() + "\n";
         StringBuilder access = new StringBuilder("Access at export:");
         for (AppAccess item : AppAccess.values()) {
             access.append(' ').append(item.name()).append('=').append(item.status(app));

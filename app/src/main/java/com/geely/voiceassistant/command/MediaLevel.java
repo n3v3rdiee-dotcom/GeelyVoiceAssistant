@@ -4,7 +4,6 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.media.AudioManager;
 import com.geely.voiceassistant.car.RussianNumber;
-import com.geely.voiceassistant.voice.SessionAudio;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -34,11 +33,10 @@ final class MediaLevel {
         context.getSharedPreferences("media_restore", Context.MODE_PRIVATE).edit().remove("previous").apply();
     }
 
-    static CommandResult apply(Context context, SessionAudio sound, int percent) {
+    static CommandResult apply(Context context, int percent) {
         AudioManager audio = context.getSystemService(AudioManager.class);
         int stream = AudioManager.STREAM_MUSIC;
         if (audio == null || audio.isVolumeFixed()) return CommandResult.fail("Громкость недоступна");
-        sound.restoreVolume();
         int min = audio.getStreamMinVolume(stream);
         int max = audio.getStreamMaxVolume(stream);
         if (min >= max || (percent == 0 && min > 0)) return CommandResult.fail("Недоступно для этого канала");

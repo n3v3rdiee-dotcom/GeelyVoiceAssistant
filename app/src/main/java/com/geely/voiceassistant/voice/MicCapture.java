@@ -8,6 +8,7 @@ import android.media.AudioRecord;
 import android.media.MediaRecorder;
 import android.media.audiofx.AcousticEchoCanceler;
 import android.media.audiofx.NoiseSuppressor;
+import android.media.audiofx.AudioEffect;
 import android.os.SystemClock;
 import android.util.Log;
 
@@ -21,8 +22,52 @@ public final class MicCapture {
         public long now() { return SystemClock.elapsedRealtime(); }
         public void pause(long millis) throws InterruptedException { Thread.sleep(millis); }
     };
-    private NoiseSuppressor suppressor;
-    private AcousticEchoCanceler canceler;
+    private final EffectControl ns = new EffectControl();
+    private final EffectControl aec = new EffectControl();
+    private final EffectControl.Factory noiseFactory = () -> wrap(NoiseSuppressor.isAvailable()
+            ? NoiseSuppressor.create(record.getAudioSessionId()) : null);
+    private final EffectControl.Factory echoFactory = () -> wrap(AcousticEchoCanceler.isAvailable()
+            ? AcousticEchoCanceler.create(record.getAudioSessionId()) : null);
+    private static volatile String effects = "Микрофон не активен";
+    private static volatile String levels = "";
+    private long reads, shortReads, samples, clipped;
+    private final LevelWindow background = BuildConfig.DEBUG ? new LevelWindow() : null;
+
+    private static EffectControl.Device wrap(AudioEffect effect) {
+        if (effect == null) return null;
+        return new EffectControl.Device() {
+            public boolean controlled() { return effect.hasControl(); }
+            public boolean enabled() { return effect.getEnabled(); }
+            public boolean set(boolean value) { return effect.setEnabled(value) == AudioEffect.SUCCESS; }
+            public void release() { effect.release(); }
+        };
+    }
+
+    private static volatile boolean requested;
+    private int noiseSetting = -1, echoSetting = -1;
+
+    public static String effectStatus() {
+        requested = true;
+        return effects + levels;
+    }
+
+    public void updateEffects(int noise, int echo) {
+        if (!requested && noise == noiseSetting && echo == echoSetting) return;
+        requested = false;
+        noiseSetting = noise;
+        echoSetting = echo;
+        ns.apply(noise, noiseFactory);
+        aec.apply(echo, echoFactory);
+        ns.refresh();
+        aec.refresh();
+        effects = "Шумоподавление — " + ns.status() + "\nЭхоподавление — " + aec.status();
+        if (BuildConfig.DEBUG && samples > 0) {
+            levels = "\nRMS " + lastStats.rms + " · пик " + lastStats.peak
+                    + " · клиппинг " + (10000L * clipped / samples) / 100.0 + "%"
+                    + "\nНеполные чтения " + shortReads + " из " + reads + background.summary();
+        }
+    }
+
     private boolean reopenedThisSilence;
     private short[] discardBuffer;
     private final MicRetry retry = new MicRetry();
@@ -35,7 +80,7 @@ public final class MicCapture {
     private PcmStats lastStats = PcmStats.EMPTY;
     private final PcmRing ring = BuildConfig.DEBUG ? new PcmRing(16000 * 3) : null;
 
-    public boolean open(boolean noise, boolean echo) {
+    public boolean open(int noise, int echo) {
         if (recording()) {
             return true;
         }
@@ -58,12 +103,7 @@ public final class MicCapture {
                 fail("Микрофон не открылся", now);
                 return false;
             }
-            if (noise && NoiseSuppressor.isAvailable()) {
-                suppressor = NoiseSuppressor.create(record.getAudioSessionId());
-            }
-            if (echo && AcousticEchoCanceler.isAvailable()) {
-                canceler = AcousticEchoCanceler.create(record.getAudioSessionId());
-            }
+            updateEffects(noise, echo);
             record.startRecording();
             lastRecordingState = record.getRecordingState();
             if (lastRecordingState != AudioRecord.RECORDSTATE_RECORDING) {
@@ -124,6 +164,13 @@ public final class MicCapture {
             return AudioRecord.ERROR_INVALID_OPERATION;
         }
         lastStats = PcmStats.of(buffer, read);
+        if (BuildConfig.DEBUG) {
+            reads++;
+            if (read > 0) background.add(lastStats.rms);
+            if (read < buffer.length) shortReads++;
+            samples += read;
+            clipped += lastStats.clipped;
+        }
         if (ring != null) {
             ring.add(buffer, read);
         }
@@ -166,7 +213,7 @@ public final class MicCapture {
     }
 
     /** Reopens once for this silence episode. A still-silenced session is left alone. */
-    public boolean reopenOnce(boolean noise, boolean echo) {
+    public boolean reopenOnce(int noise, int echo) {
         if (reopenedThisSilence) {
             return record != null && record.getRecordingState() == AudioRecord.RECORDSTATE_RECORDING;
         }
@@ -228,14 +275,13 @@ public final class MicCapture {
     }
 
     public void close() {
-        if (suppressor != null) {
-            try { suppressor.release(); } catch (RuntimeException error) { Log.w(TAG, "NS release failed", error); }
-            suppressor = null;
-        }
-        if (canceler != null) {
-            try { canceler.release(); } catch (RuntimeException error) { Log.w(TAG, "AEC release failed", error); }
-            canceler = null;
-        }
+        noiseSetting = echoSetting = -1;
+        ns.close();
+        aec.close();
+        effects = "Микрофон не активен";
+        levels = "";
+        if (background != null) background.clear();
+        reads = shortReads = samples = clipped = 0;
         if (record != null) {
             try {
                 record.stop();

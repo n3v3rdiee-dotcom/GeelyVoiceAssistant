@@ -68,6 +68,7 @@ public final class AssistantService extends Service {
     private SpeechEngine engine;
     private final EngineRetry engineRetry = new EngineRetry();
     private MicCapture mic;
+    private long nextEffectsCheck;
     private final MicWatchdog watchdog = new MicWatchdog();
     private boolean awaitingSignal;
     static final String ACTION_BOOT = "boot";
@@ -99,6 +100,7 @@ public final class AssistantService extends Service {
     private boolean retryAfterUnknown;
     private boolean wakePreview;
     private boolean micFailureLogged;
+    private boolean clipping;
     private String lastWakeHeard = "";
     private AssistantState.Snapshot lastPublished;
     private final Runnable refreshWidget = () -> VoiceWidgetProvider.refresh(this);
@@ -472,7 +474,12 @@ public final class AssistantService extends Service {
             }
             refreshCabinPoll();
             if (cachedSilenced && !session && !cachedCall && !cachedNamedRecorder) {
-                mic.reopenOnce(settings.noiseSuppress(), settings.echoCancel());
+                mic.reopenOnce(settings.noiseMode(), settings.echoMode());
+            }
+            long now = SystemClock.elapsedRealtime();
+            if (!session && !cachedCall && !cachedNamedRecorder && now >= nextEffectsCheck) {
+                nextEffectsCheck = now + 1500;
+                mic.updateEffects(settings.noiseMode(), settings.echoMode());
             }
             read = mic.read(buffer);
             if (!running) return nextDiagnostic;
@@ -489,13 +496,17 @@ public final class AssistantService extends Service {
         }
         boolean recording = mic.recording();
         if (recording && read > 0) {
+            if (!injected) {
+                boolean saturated = mic.stats().clipped >= Math.max(1, read / 100);
+                if (saturated && !clipping) Diagnostics.record(Event.MIC_CLIPPED);
+                clipping = saturated;
+            }
             micFailureLogged = false;
             micStartFailures = 0;
             automaticStartId = 0;
         }
         AssistantState.noteRecording(recording);
         publishStatus();
-        if (session) sessionAudio.verifyDuck();
         if (wakePreview && (SystemClock.elapsedRealtime() >= sessionDeadline
                 || !wakeEnabled || pausedWake())) {
             endSession();
@@ -523,7 +534,7 @@ public final class AssistantService extends Service {
                     endpoint = engine.endpoint();
                     VoiceChain.noteDecode(heard, endpoint);
                     if (endpoint) {
-                        heard = engine.finishUtterance();
+                        heard = engine.finishReviewed(settings.wakePhrase());
                         VoiceChain.noteFinal(heard);
                     }
                     if (heard != null && !heard.trim().isEmpty() && !heard.equals(lastWakeHeard)) {
@@ -539,7 +550,14 @@ public final class AssistantService extends Service {
                         wakeInput.finish(wakeMatch);
                         lastWakeHeard = "";
                     }
-                    handleWake(turn, endpoint);
+                    if (endpoint && engine.lastRejection() != SpeechEngine.Rejection.NONE) {
+                        // A wake rejection is only produced after a confirmed greeting with a suffix.
+                        SpeechEngine.Rejection reason = engine.lastRejection();
+                        handleWake(new WakeTurn(true, ""), true);
+                        finishWithText("", false, reason);
+                    } else {
+                        handleWake(turn, endpoint);
+                    }
                 }
             } else if (wakeInput.hasAudio()) {
                 discardInterruptedWake();
@@ -722,10 +740,10 @@ public final class AssistantService extends Service {
                 return;
             }
         }
-        String text = engine.finishUtterance();
+        String text = engine.finishReviewed(null);
         VoiceChain.noteFinal(text);
         boolean timeout = text == null || text.trim().isEmpty();
-        finishWithText(text, timeout);
+        finishWithText(text, timeout, engine.lastRejection());
     }
 
     private boolean pausedWake() {
@@ -795,7 +813,7 @@ public final class AssistantService extends Service {
     }
 
     private boolean ensureMic() {
-        return mic.recording() || mic.open(settings.noiseSuppress(), settings.echoCancel());
+        return mic.recording() || mic.open(settings.noiseMode(), settings.echoMode());
     }
 
     private void enterForeground(String text) {
@@ -857,6 +875,10 @@ public final class AssistantService extends Service {
     }
 
     private void finishWithText(String text, boolean timeout) {
+        finishWithText(text, timeout, SpeechEngine.Rejection.NONE);
+    }
+
+    private void finishWithText(String text, boolean timeout, SpeechEngine.Rejection reason) {
         if (!session || !turn.claim()) return;
         final boolean[] keep = {false};
         try {
@@ -864,7 +886,7 @@ public final class AssistantService extends Service {
                     () -> {
                         if (running && !toggle.cancelled()) {
                             try {
-                                keep[0] = handleCommand(text, timeout);
+                                keep[0] = handleCommand(text, timeout, reason);
                             } catch (RuntimeException error) {
                                 // Capture the failure before SessionFinish closes the trace.
                                 Diagnostics.record(Event.COMMAND_ERROR);
@@ -884,7 +906,7 @@ public final class AssistantService extends Service {
         }
     }
 
-    private boolean handleCommand(String text, boolean timeout) {
+    private boolean handleCommand(String text, boolean timeout, SpeechEngine.Rejection reason) {
         if (com.geely.voiceassistant.store.BackupImport.applying()) return false;
         sessionAudio.extend();
         long received = SystemClock.elapsedRealtime();
@@ -892,7 +914,18 @@ public final class AssistantService extends Service {
         long routeMs = 0;
         String reply;
         boolean keepSession = false;
-        if (timeout) {
+        if (reason == SpeechEngine.Rejection.CANCELLED) {
+            Diagnostics.record(Event.CANCELLED);
+            settings.setLastResult("");
+            return false;
+        } else if (reason != SpeechEngine.Rejection.NONE) {
+            boolean conflict = reason == SpeechEngine.Rejection.CONFLICT;
+            Diagnostics.record(conflict ? Event.ASR_CONFLICT : Event.ASR_UNVERIFIED);
+            reply = conflict ? "Неоднозначная команда. Повторите" : "Не удалось проверить команду. Повторите";
+            result = UsageData.Result.UNKNOWN;
+            keepSession = true;
+            debugSession = false;
+        } else if (timeout) {
             Diagnostics.record(Event.TIMEOUT);
             reply = "Не расслышал";
         } else if (StopListen.matches(text)) {

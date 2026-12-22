@@ -64,14 +64,13 @@ public final class PlayerModule implements CommandModule {
             return CommandResult.ok("Предыдущий трек", "Назад");
         }
         Integer percent = MediaLevel.parse(text);
-        if (percent != null) return MediaLevel.apply(context, sound, percent);
+        if (percent != null) return MediaLevel.apply(context, percent);
         if (text.equals("громче") || text.equals("тише")
                 || text.equals("увеличь громкость") || text.equals("уменьши громкость")) {
             AudioManager audio = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
             if (audio == null) {
                 return CommandResult.fail("Громкость недоступна");
             }
-            sound.restoreVolume();
             audio.adjustStreamVolume(
                     AudioManager.STREAM_MUSIC,
                     text.equals("тише") || text.equals("уменьши громкость")

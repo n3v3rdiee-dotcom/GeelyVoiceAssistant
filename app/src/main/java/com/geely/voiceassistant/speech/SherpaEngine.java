@@ -1,6 +1,8 @@
 package com.geely.voiceassistant.speech;
 
 import android.content.res.AssetManager;
+import com.geely.voiceassistant.BuildConfig;
+import com.geely.voiceassistant.Diagnostics;
 import com.k2fsa.sherpa.onnx.EndpointConfig;
 import com.k2fsa.sherpa.onnx.FeatureConfig;
 import com.k2fsa.sherpa.onnx.OnlineModelConfig;
@@ -15,6 +17,9 @@ final class SherpaEngine implements SpeechEngine {
     private OnlineRecognizer recognizer;
     private OnlineStream stream;
     private boolean fresh;
+    private Rejection lastReview = Rejection.NONE;
+    @Override public Rejection lastRejection() { return lastReview; }
+    private final SpeechReview review = new SpeechReview();
     // The native decoder reads the complete array. Keep the normal frame separate
     // so a longer wake prefix cannot evict it or leak samples into the next frame.
     private final float[] frame = new float[1600];
@@ -34,6 +39,7 @@ final class SherpaEngine implements SpeechEngine {
     @Override
     public synchronized boolean start() {
         stop();
+        if (BuildConfig.DEBUG) DecodeStats.reset();
         try {
             FeatureConfig features = new FeatureConfig();
             features.setSampleRate(16000);
@@ -84,6 +90,9 @@ final class SherpaEngine implements SpeechEngine {
         if (recognizer == null || stream == null || pcm == null || count <= 0) {
             return;
         }
+        long started = BuildConfig.DEBUG ? System.nanoTime() : 0;
+        if (fresh && SpeechReview.silent(pcm, count)) return;
+        review.add(pcm, count);
         // acceptWaveform uses the array length, so the reused buffer must match this read.
         float[] samples = frame;
         if (count != frame.length) {
@@ -99,6 +108,7 @@ final class SherpaEngine implements SpeechEngine {
             recognizer.decode(stream);
         }
         lastPartial = text();
+        if (BuildConfig.DEBUG) DecodeStats.frame(count, System.nanoTime() - started);
     }
 
     @Override
@@ -121,12 +131,55 @@ final class SherpaEngine implements SpeechEngine {
     }
 
     @Override
+    public synchronized String finishReviewed(String wake) {
+        long started = BuildConfig.DEBUG ? System.nanoTime() : 0;
+        lastReview = Rejection.NONE;
+        if (stream == null) return "";
+        try {
+            stream.inputFinished();
+            while (recognizer.isReady(stream)) recognizer.decode(stream);
+            String result = review.finish(text(), wake, this::alternate);
+            lastReview = review.rejection;
+            if (BuildConfig.DEBUG) DecodeStats.finish(System.nanoTime() - started, review.retried, lastReview);
+            if (review.retried) Diagnostics.record(Diagnostics.Event.ASR_RECHECK);
+            return result;
+        } finally {
+            fresh = false;
+            resetUtterance();
+        }
+    }
+
+    private String alternate(float[] pcm) {
+        try {
+            return decodeWindow(pcm);
+        } catch (RuntimeException unavailable) {
+            Diagnostics.record(Diagnostics.Event.ENGINE_ERROR);
+            return "";
+        }
+    }
+
+    private String decodeWindow(float[] pcm) {
+        OnlineStream other = recognizer.createStream("");
+        try {
+            other.acceptWaveform(pcm, 16000);
+            other.inputFinished();
+            while (recognizer.isReady(other)) recognizer.decode(other);
+            return recognizer.getResult(other).getText();
+        } finally {
+            other.release();
+        }
+    }
+
+    @Override
     public synchronized boolean endpoint() {
-        return recognizer != null && stream != null && recognizer.isEndpoint(stream);
+        return recognizer != null && stream != null
+                && (recognizer.isEndpoint(stream) || review.shortPause(lastPartial))
+                && review.complete(lastPartial);
     }
 
     @Override
     public synchronized void resetUtterance() {
+        review.reset();
         lastPartial = "";
         // finishUtterance and the session cleanup can reset the same stream in succession.
         if (recognizer == null || (stream != null && fresh)) return;
@@ -147,6 +200,7 @@ final class SherpaEngine implements SpeechEngine {
     public synchronized void stop() {
         OnlineRecognizer previous = recognizer;
         recognizer = null;
+        review.reset();
         prefix = null;
         try {
             releaseStream();

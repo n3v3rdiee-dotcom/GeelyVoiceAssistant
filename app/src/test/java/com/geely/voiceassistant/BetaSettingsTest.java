@@ -51,13 +51,13 @@ public class BetaSettingsTest {
         JSONObject settings = new JSONObject().put("cue_volume", 26).put("other_audio_mode", "duck");
         JSONObject root = new JSONObject().put("format", BackupCodec.FORMAT).put("version", 1).put("settings", settings);
         assertTrue(BackupCodec.valid(root));
-        for (String key : new String[]{"duck_percent", "cue_tone", "speech_volume", "reply_mode"}) {
+        for (String key : new String[]{"cue_tone", "speech_volume", "reply_mode"}) {
             assertTrue(BackupCodec.allowedKey(key));
             settings.put(key, -1);
             assertFalse(BackupCodec.valid(root));
             settings.put(key, 101);
             assertFalse(BackupCodec.valid(root));
-            settings.put(key, key.equals("duck_percent") ? 67 : 1);
+            settings.put(key, 1);
             assertTrue(BackupCodec.valid(root));
         }
         for (String key : new String[]{"unknown", "rememberUnknown", "stats", "previous"})

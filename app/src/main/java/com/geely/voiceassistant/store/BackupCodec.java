@@ -22,16 +22,16 @@ public final class BackupCodec {
             "listen_timeout_ms",
             "result_delay_ms",
             "command_gap_ms",
-            "noise_suppress",
+            "noise_suppress", "noise_suppress_mode", "echo_cancel_mode",
             "echo_cancel",
             "tts_enabled",
             "short_replies",
             "audio_channel",
             "island_scale_percent",
-            "other_audio_mode", "experimental_duck",
+            "other_audio_mode",
             "success_enabled", "success_tone", "success_volume",
             "failure_enabled", "failure_tone", "failure_volume",
-            "earcons_enabled", "cue_volume", "cue_tone", "speech_volume", "duck_percent", "reply_mode",
+            "earcons_enabled", "cue_volume", "cue_tone", "speech_volume", "reply_mode",
             "autostart",
             "cloud_position", "cloud_color", "cloud_opacity", "cloud_square", "cloud_animate",
             "favorite_phrases",
@@ -125,7 +125,9 @@ public final class BackupCodec {
                 continue;
             }
             Object value = settings.opt(key);
-            if (key.equals("command_aliases")) {
+            if (key.equals("noise_suppress_mode") || key.equals("echo_cancel_mode")) {
+                if (!(value instanceof Integer mode) || mode < 0 || mode > 2) return false;
+            } else if (key.equals("command_aliases")) {
                 if (!(value instanceof String json) || !com.geely.voiceassistant.command.CommandAliases.valid(json)) return false;
             } else if (key.equals("response_seconds")) {
                 if (!range(value, 0, 8)) return false;
@@ -139,8 +141,6 @@ public final class BackupCodec {
                 if (!range(value, 0, SettingsStore.CUE_COUNT - 1)) return false;
             } else if (key.equals("reply_mode")) {
                 if (!range(value, 0, 3)) return false;
-            } else if (key.equals("duck_percent")) {
-                if (!range(value, 10, 90)) return false;
             } else if (key.equals("cue_volume") || key.equals("speech_volume")
                     || key.equals("success_volume") || key.equals("failure_volume")) {
                 if (!range(value, 1, 100)) return false;

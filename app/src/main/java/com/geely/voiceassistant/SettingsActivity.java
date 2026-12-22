@@ -65,6 +65,19 @@ public final class SettingsActivity extends Activity {
     private boolean refreshPersonalPage;
     private TextView journalInfo;
     private Switch logging;
+    private TextView microphoneInfo;
+    private final Runnable refreshEffects = new Runnable() {
+        @Override public void run() {
+            TextView info = microphoneInfo;
+            if (info == null || !"recognition".equals(section) || isFinishing() || isDestroyed()) return;
+            info.removeCallbacks(this);
+            String value = com.geely.voiceassistant.voice.MicCapture.effectStatus();
+            if (BuildConfig.DEBUG) value += com.geely.voiceassistant.speech.DecodeStats.summary();
+            if (!value.contentEquals(info.getText())) info.setText(value);
+            info.postDelayed(this, 1500);
+        }
+    };
+
     private final Runnable refreshJournal = this::refreshJournal;
 
     @Override
@@ -108,6 +121,7 @@ public final class SettingsActivity extends Activity {
         healthNeedsRefresh = "health".equals(section);
         refreshPersonalPage = "setup".equals(section) || "usage".equals(section);
         if (journalInfo != null) journalInfo.removeCallbacks(refreshJournal);
+        if (microphoneInfo != null) microphoneInfo.removeCallbacks(refreshEffects);
         super.onPause();
     }
 
@@ -148,6 +162,7 @@ public final class SettingsActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (microphoneInfo != null) refreshEffects.run();
         if ("diagnostics".equals(section)) refreshJournal();
         if (refreshPersonalPage) {
             refreshPersonalPage = false;
@@ -192,6 +207,8 @@ public final class SettingsActivity extends Activity {
         stopSpeechProbe();
         if (journalInfo != null) journalInfo.removeCallbacks(refreshJournal);
         journalInfo = null;
+        if (microphoneInfo != null) microphoneInfo.removeCallbacks(refreshEffects);
+        microphoneInfo = null;
         logging = null;
         accessButtons.clear();
         LinearLayout page = page("Настройки");
@@ -796,8 +813,18 @@ public final class SettingsActivity extends Activity {
         card.addView(seek("Таймаут слушания, мс", settings.listenTimeoutMs(), 3000, 20000, settings::setListenTimeoutMs));
         card.addView(seek("Задержка итога, мс", settings.resultDelayMs(), 0, 2000, settings::setResultDelayMs));
         card.addView(seek("Пауза между командами, мс", settings.commandGapMs(), 0, 3000, settings::setCommandGapMs));
-        card.addView(toggle("Шумоподавление", settings.noiseSuppress(), settings::setNoiseSuppress));
-        card.addView(toggle("Эхоподавление", settings.echoCancel(), settings::setEchoCancel));
+        LinearLayout audio = card(page, "Обработка микрофона",
+                "Изменения применяются после команды. Системный режим сохраняет настройку головного устройства.");
+        String[] options = {"Системный", "Включить", "Выключить"};
+        audio.addView(label("Шумоподавление"));
+        audio.addView(choice(options, settings.noiseMode(), settings::setNoiseMode));
+        audio.addView(label("Эхоподавление"));
+        audio.addView(choice(options, settings.echoMode(), settings::setEchoMode));
+        audio.addView(label("Фактическое состояние"));
+        if (microphoneInfo != null) microphoneInfo.removeCallbacks(refreshEffects);
+        microphoneInfo = hint("");
+        audio.addView(microphoneInfo);
+        refreshEffects.run();
         card.addView(button("Пересобрать словарь", v -> {
             reload();
             Toast.makeText(this, "Словарь пересобран", Toast.LENGTH_SHORT).show();
@@ -916,15 +943,7 @@ public final class SettingsActivity extends Activity {
                 settings.setOtherAudioMode(index == 1
                         ? SettingsStore.OTHER_AUDIO_PAUSE
                         : index == 2 ? SettingsStore.OTHER_AUDIO_OFF : SettingsStore.OTHER_AUDIO_DUCK)), top(8));
-        View strength = seek("Степень приглушения музыки, %", settings.duckPercent(), 10, 90,
-                value -> prefs.edit().putInt("duck_percent", value).apply());
-        strength.setVisibility(settings.experimentalDuck() ? View.GONE : View.VISIBLE);
-        card.addView(toggle("Экспериментальные настройки приглушения", settings.experimentalDuck(), on -> {
-            prefs.edit().putBoolean("experimental_duck", on).apply();
-            strength.setVisibility(on ? View.GONE : View.VISIBLE);
-        }));
         card.addView(hint("Только для режима «Приглушать». Помощник запрашивает временный аудиофокус без изменения громкости. ГУ или плеер может приглушить звук или поставить его на паузу."));
-        card.addView(strength);
         TextView sampleStatus = hint("");
         card.addView(button("Проверить приглушение на 3 секунды", v -> {
             var audio = SystemHealth.activeAudio;
@@ -1479,7 +1498,7 @@ public final class SettingsActivity extends Activity {
         if (SettingsStore.OTHER_AUDIO_OFF.equals(mode)) {
             return "Чужой звук не трогается";
         }
-        return settings.experimentalDuck() ? "Экспериментальное приглушение" : "Музыка приглушается";
+        return "Системное приглушение";
     }
 
     private void reload() {

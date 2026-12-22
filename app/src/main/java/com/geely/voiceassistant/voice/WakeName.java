@@ -29,6 +29,11 @@ final class WakeName {
         if (heard == null || heard.isEmpty() || !PhraseSplit.containsNormalizedPhrase(wakePhrase, NAME)) {
             return heard == null ? "" : heard;
         }
+        if ("привет джилли".equals(wakePhrase) && heard.contains("привет джи")) {
+            // Only join split names after the greeting, never accept a name alone.
+            heard = (" " + heard + " ").replace(" привет джи ли ", " привет джилли ")
+                    .replace(" привет джи лли ", " привет джилли ").trim();
+        }
         String[] words = heard.split(" ");
         StringBuilder out = new StringBuilder();
         for (int i = 0; i < words.length; i++) {
