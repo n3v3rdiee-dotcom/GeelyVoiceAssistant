@@ -39,6 +39,7 @@ public final class MicAsrDiagnosticActivity extends Activity {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Runnable refresh = this::refresh;
     private TextView chain;
+    private TextView clipStatus;
     private TextView proof;
     private boolean proving;
     private SettingsStore settings;
@@ -49,6 +50,22 @@ public final class MicAsrDiagnosticActivity extends Activity {
         settings = new SettingsStore(this);
         LinearLayout page = Graphite.page(this, "Диагностика микрофона");
         page.addView(Graphite.button(this, "Назад", v -> finish()));
+        if (BuildConfig.DEBUG) {
+            clipStatus = Graphite.text(this, "", 14, Graphite.MUTED, false);
+            page.addView(Graphite.button(this, "Записать 12 с в WAV / отменить", v -> {
+                if (DiagnosticClip.active()) {
+                    DiagnosticClip.cancel();
+                } else {
+                    new android.app.AlertDialog.Builder(this)
+                            .setTitle("Запись микрофона")
+                            .setMessage("Оставайтесь на этом экране. Команды из записи не выполняются. "
+                                    + "WAV останется в приватной папке приложения до удаления.")
+                            .setPositiveButton("Записать", (dialog, which) -> DiagnosticClip.start())
+                            .setNegativeButton("Отмена", null).show();
+                }
+            }));
+            page.addView(clipStatus);
+        }
         chain = Graphite.text(this, "", 16, Graphite.TEXT, false);
         page.addView(chain);
         proof = Graphite.text(this, "", 16, Graphite.MUTED, false);
@@ -81,11 +98,13 @@ public final class MicAsrDiagnosticActivity extends Activity {
 
     @Override
     protected void onPause() {
+        if (BuildConfig.DEBUG) DiagnosticClip.cancel();
         main.removeCallbacks(refresh);
         super.onPause();
     }
 
     private void refresh() {
+        if (BuildConfig.DEBUG) clipStatus.setText(DiagnosticClip.status());
         VoiceChain.Snapshot snapshot = VoiceChain.snapshot();
         AssistantState.Snapshot state = AssistantState.snapshot();
         StringBuilder text = new StringBuilder();

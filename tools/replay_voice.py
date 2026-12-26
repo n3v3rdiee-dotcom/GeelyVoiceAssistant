@@ -22,7 +22,14 @@ parser.add_argument("--natural",action="store_true",help="Require live endpoint 
 parser.add_argument("--noise",type=int,default=0,help="Seeded uniform PCM noise amplitude in the prefix")
 parser.add_argument("--gain",type=float,default=1.0)
 parser.add_argument("--only",type=int,help="One numbered cut for delay tests")
+parser.add_argument("--matrix", action="store_true", help="Aggregate 27 synthetic profiles without transcripts")
+parser.add_argument("--filter-study",action="store_true",help="Evaluate offline spectral attenuation in the matrix")
+parser.add_argument("--details",action="store_true",help="Write mismatched matrix routes to private stderr")
 args = parser.parse_args()
+if args.filter_study and not args.matrix:
+    parser.error("Filter study requires --matrix")
+if args.matrix and (args.only or args.legacy_apk or args.gain != 1 or args.noise or args.wake_count != 4):
+    parser.error("Matrix requires original clips and the default wake count")
 if args.apk and args.legacy_apk or not 0 <= args.noise <= 32767 or not 0 < args.gain <= 4:
     parser.error("Invalid replay options")
 rng=random.Random(85)
@@ -67,6 +74,10 @@ with tempfile.TemporaryDirectory() as tmp:
         cmd = (f"env CLASSPATH={remote}/classes.dex:{remote}/app-debug.apk LD_LIBRARY_PATH={remote} "
                "app_process /system/bin com.geely.voiceassistant.speech.Replay "
                f"{args.wake_count} {cuts[args.wake_count]} {str(bool(args.legacy_apk)).lower()} {str(args.natural).lower()}")
+        if args.matrix:
+            import voice_matrix
+            voice_matrix.run(pcm, cuts, lambda data: adb("shell","-T",cmd+" matrix",data=data),args.filter_study,args.details)
+            sys.exit(0)
         for pad in map(int,args.pads.split(",")):
             assert 0 <= pad <= 180
             data = bytearray()

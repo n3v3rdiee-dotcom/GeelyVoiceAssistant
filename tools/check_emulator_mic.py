@@ -37,6 +37,15 @@ def samples(names, leading_ms=2000):
     return data
 
 
+def speech_end_ms(data):
+    """Estimate end of the injected clip from relative energy in 20 ms blocks."""
+    import struct
+    energy = [sum(v*v for v in struct.unpack("<320h",data[i:i+640]))
+              for i in range(0,len(data)-639,640)]
+    threshold = max(energy,default=0) / 1000
+    return 20 * max((i+1 for i,v in enumerate(energy) if v>threshold),default=0)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("avd", choices=["Geely_API_28", "Geely_API_30"])
@@ -210,7 +219,8 @@ def main():
     for index in range(args.commands):
         names, expected = cases[index % len(cases)]
         since = run("shell", "date", "+%s.%N")
-        inject(samples(names))
+        clip = samples(names)
+        inject(clip)
         for _ in range(20):
             time.sleep(0.25)
             current = logs(since)
@@ -253,7 +263,11 @@ def main():
         if len(starts) != 1 or len(ready) != 1:
             raise SystemExit("Missing activation timestamps")
         elapsed = round(1000 * (float(ready[0]) - float(starts[0])))
-        print(args.avd, names, "PASS", "ready_ms", elapsed, flush=True)
+        replies = re.findall(r"(?m)^\s*(\d+\.\d+) .*GvaVoice: reply (?:cloud|widget|notification): ",current)
+        # Includes ADB/gRPC transport and the endpoint silence. Do not use as a frame budget.
+        end = speech_end_ms(clip)
+        lag = round((float(replies[0])-float(since))*1000)-end if end and replies else None
+        print(args.avd, names, "PASS", "ready_ms", elapsed, "approx_end_to_reply_ms", lag, flush=True)
 
 
 if __name__ == "__main__":

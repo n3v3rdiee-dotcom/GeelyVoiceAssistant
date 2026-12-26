@@ -248,6 +248,9 @@ public final class CarCatalog {
         if (OTHER_COMMAND.matcher(text).matches()) {
             return null;
         }
+        if ((text.contains("лев") && text.contains("прав"))
+                || (text.contains("передн") && text.contains("задн"))
+                || (text.contains("водител") && text.contains("пассажир"))) return null;
         boolean off = text.contains("выключи") || text.contains("отключи") || text.contains("выключить")
                 || text.contains("отключить");
         Action combined = combined(text, settings);
@@ -302,10 +305,24 @@ public final class CarCatalog {
             return write("direction", CarIds.DEFROST_FRONT, CarIds.ZONE_ALL, 1, 0, false,
                     "Максимальный обдув стекла");
         }
-        Integer degrees = climateDegrees(text);
-        if (degrees != null && degrees >= 16 && degrees <= 28
-                && !text.contains("салон") && !text.contains("бортом")) {
-            return temperature(degrees, "Ставлю температуру " + degrees);
+        if (text.endsWith("теплее") || text.endsWith("холоднее")) {
+            var delta = RELATIVE.matcher(text);
+            if (delta.matches()) {
+                int step = RussianNumber.parse(delta.group(1)) * (text.endsWith("теплее") ? 1 : -1);
+                return stepTemp(step, "Изменяю температуру на " + Math.abs(step));
+            }
+            if (text.contains("градус") || text.contains("на ") || RussianNumber.find(text) != null) return null;
+        }
+        if (text.contains("температур") || text.contains("градус") || text.contains("климат")) {
+            var amount = DEGREES.matcher(text);
+            if (amount.matches()) {
+                Integer whole = RussianNumber.parse(amount.group(1));
+                if (whole != null && whole >= 16 && whole <= 28) {
+                    if (amount.group(2) == null) return temperature(whole, "Ставлю температуру " + whole);
+                    if (whole < 28) return write("temp", CarIds.TEMP, CarIds.ZONE_DRIVER, 0, whole + 0.5f,
+                            true, "Ставлю температуру " + whole + " с половиной");
+                }
+            }
         }
         if (text.startsWith("климат ") && RussianNumber.find(text) != null) return null;
         if (text.contains("сделай теплее") || text.contains("теплее") || text.contains("прибавь температуру")) {
@@ -382,6 +399,7 @@ public final class CarCatalog {
                 return write("seats", CarIds.STEERING_HEAT, 0, 0, 0, false, "Подогрев руля выключен");
             }
             int level = level(text);
+            if (level < 1) return null;
             int value = level == 2 ? CarIds.STEERING_HEAT_2 : level == 3 ? CarIds.STEERING_HEAT_3
                     : CarIds.STEERING_HEAT_1;
             return write("seats", CarIds.STEERING_HEAT, 0, value, 0, false, "Грею руль");
@@ -625,6 +643,7 @@ public final class CarCatalog {
             return null;
         }
         int chosen = level(text);
+        if (chosen < 1) return null;
         int heatValue = off ? 0 : chosen == 2 ? CarIds.SEAT_HEAT_2 : chosen == 3 ? CarIds.SEAT_HEAT_3
                 : CarIds.SEAT_HEAT_1;
         int ventValue = off ? 0 : CarIds.SEAT_VENT_1 + Math.max(0, chosen - 1);
@@ -813,7 +832,28 @@ public final class CarCatalog {
         return WIPERS.matcher(text).matches();
     }
 
+    private static final Pattern FAN_ORDINAL = Pattern.compile(
+            "(?:поставь |включи )?вентилятор на (первую|вторую|третью|четвертую|пятую|шестую|седьмую|восьмую|девятую) скорость");
+    private static final Pattern RELATIVE = Pattern.compile(
+            "(?:сделай )?на (один|два|три|[123]) градус(?:а)? (теплее|холоднее)");
+    private static final Pattern DEGREES = Pattern.compile(
+            "(?:(?:поставь|установи|сделай) )?(?:(?:температур[ау]|климат)(?: на)? )?(.+?)( с половиной)?(?: градус(?:а|ов)?)?");
+
     private static Integer fanLevel(String text) {
+        if (text.endsWith(" скорость")) {
+            var m = FAN_ORDINAL.matcher(text);
+            if (m.matches()) return switch (m.group(1)) {
+                case "первую" -> 1;
+                case "вторую" -> 2;
+                case "третью" -> 3;
+                case "четвертую" -> 4;
+                case "пятую" -> 5;
+                case "шестую" -> 6;
+                case "седьмую" -> 7;
+                case "восьмую" -> 8;
+                default -> 9;
+            };
+        }
         if (!(text.contains("вентилятор") || text.contains("обдув"))) {
             return null;
         }
@@ -843,22 +883,24 @@ public final class CarCatalog {
     }
 
     private static int level(String text) {
-        if (text.contains("три") || text.contains("3") || text.contains("сильн")) {
-            return 3;
+        int selected = 0;
+        for (String token : text.split(" ")) {
+            Integer number = RussianNumber.parse(token);
+            int value = number != null ? number : switch (token) {
+                case "первый", "первом" -> 1;
+                case "второй", "втором" -> 2;
+                case "третий", "третьем" -> 3;
+                default -> token.contains("сильн") ? 3 : token.contains("средн") ? 2 : -1;
+            };
+            if (value < 0) {
+                if (Character.isDigit(token.charAt(0))) return 0;
+                continue;
+            }
+            if (selected != 0 || value < 1 || value > 3) return 0;
+            selected = value;
         }
-        if (text.contains("два") || text.contains("2") || text.contains("средн")) {
-            return 2;
-        }
-        return 1;
-    }
-
-    private static Integer climateDegrees(String text) {
-        if (!text.contains("температур") && !text.contains("градус") && !text.contains("климат")) {
-            return null;
-        }
-        String amount = text.replaceFirst("^(?:(?:поставь|установи|сделай) )?(?:температур[ау]|климат)(?: на)? ", "")
-                .replaceFirst(" градус(?:а|ов)?$", "");
-        return RussianNumber.parse(amount);
+        if (selected == 0 && text.contains("уров")) return 0;
+        return selected == 0 ? 1 : selected;
     }
 
     private static Integer firstNumber(String text) {

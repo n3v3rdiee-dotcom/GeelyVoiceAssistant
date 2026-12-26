@@ -34,6 +34,9 @@ final class WakeName {
             heard = (" " + heard + " ").replace(" привет джи ли ", " привет джилли ")
                     .replace(" привет джи лли ", " привет джилли ").trim();
         }
+        if (!heard.contains("дж")) return heard;
+        // Do not allocate a token array for the most frequent exact greeting.
+        if (heard.equals(wakePhrase)) return heard;
         String[] words = heard.split(" ");
         StringBuilder out = new StringBuilder();
         for (int i = 0; i < words.length; i++) {

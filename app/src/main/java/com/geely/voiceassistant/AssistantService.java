@@ -407,6 +407,7 @@ public final class AssistantService extends Service {
                 engine.stop();
                 engine = null;
             }
+            if (BuildConfig.DEBUG) DiagnosticClip.cancel();
             VoiceChain.noteWorker(false);
             if (running) {
                 AssistantState.noteWorker(false);
@@ -423,6 +424,7 @@ public final class AssistantService extends Service {
 
     private long step(short[] buffer, long nextDiagnostic) {
         drainQueue();
+        if (BuildConfig.DEBUG && (session || liveWav != null)) DiagnosticClip.cancel();
         int read;
         boolean injected = liveWav != null;
         boolean wakeEnabled = settings.wakeEnabled();
@@ -477,11 +479,23 @@ public final class AssistantService extends Service {
                 mic.reopenOnce(settings.noiseMode(), settings.echoMode());
             }
             long now = SystemClock.elapsedRealtime();
-            if (!session && !cachedCall && !cachedNamedRecorder && now >= nextEffectsCheck) {
+            if (cachedCall || cachedNamedRecorder || cachedSilenced) {
+                mic.checkAfterInterruption();
+            } else if (!session && now >= nextEffectsCheck) {
                 nextEffectsCheck = now + 1500;
                 mic.updateEffects(settings.noiseMode(), settings.echoMode());
             }
+            boolean sample = BuildConfig.DEBUG && DiagnosticClip.active();
             read = mic.read(buffer);
+            if (sample) {
+                discardInterruptedWake();
+                if (!running || cachedCall || cachedNamedRecorder || cachedSilenced || cachedPassenger || read < 0) {
+                    DiagnosticClip.cancel();
+                } else if (read > 0) {
+                    DiagnosticClip.accept(getNoBackupFilesDir(), buffer, read);
+                }
+                if (read >= 0) return nextDiagnostic;
+            }
             if (!running) return nextDiagnostic;
             publishMic();
             if (recoverStalledMic(read, wakeEnabled)) return nextDiagnostic;

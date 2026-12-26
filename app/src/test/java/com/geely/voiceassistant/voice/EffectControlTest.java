@@ -18,6 +18,26 @@ public class EffectControlTest {
         public void release() { releases++; }
     }
 
+    @Test public void controlReturnsAfterInterruptionWithoutRecreatingDevice() {
+        Fake f = new Fake();
+        EffectControl control = new EffectControl();
+        control.apply(ON, () -> f);
+        f.enabled = false;
+        f.blocked = true;
+        control.restore();
+        assertFalse(f.enabled);
+        f.blocked = false;
+        control.restore();
+        control.restore();
+        assertTrue(f.enabled);
+        assertEquals(2, f.writes);
+        assertEquals(0, f.releases);
+        control.apply(SYSTEM, () -> f);
+        f.enabled = true;
+        control.restore();
+        assertTrue(f.enabled);
+    }
+
     @Test public void legacyAndInvalidPreferences() {
         assertEquals(SYSTEM, mode(-1, true));
         assertEquals(OFF, mode(-1, false));

@@ -14,6 +14,31 @@ final class SpeechReview {
     private final int[] levels = new int[samples.length / BLOCK];
     private final int[] histogram = new int[256];
     private int size;
+    private int measured;
+    private int valid, peak;
+    private final boolean[] quiet = new boolean[levels.length];
+
+    // Lazy per-turn cache. Partial frames stay in samples until a full block exists.
+    private void measure() {
+        for (; measured < size / BLOCK; measured++) {
+            int n = measured;
+            long energy = 0;
+            int saturated = 0;
+            for (int i = n * BLOCK; i < (n + 1) * BLOCK; i++) {
+                int v = samples[i];
+                energy += (long)v * v;
+                if (Math.abs(v) >= 32760) saturated++;
+            }
+            quiet[n] = energy <= BLOCK * 50L * 50;
+            int rms = saturated >= BLOCK / 8 ? -1 : (int)Math.sqrt(energy / (double)BLOCK);
+            levels[n] = rms;
+            if (rms >= 0) {
+                histogram[Math.min(255, rms / 8)]++;
+                peak = Math.max(peak, rms);
+                valid++;
+            }
+        }
+    }
     private boolean overflow;
     private int graceStart = -1;
     boolean retried;
@@ -28,7 +53,8 @@ final class SpeechReview {
 
     void reset() {
         Arrays.fill(samples, 0, size, (short) 0);
-        size = 0;
+        if (measured != 0) Arrays.fill(histogram, 0);
+        size = measured = peak = valid = 0;
         overflow = retried = false;
         rejection = SpeechEngine.Rejection.NONE;
         graceStart = -1;
@@ -61,13 +87,15 @@ final class SpeechReview {
                 || partial.equals("тише") || partial.equals("стоп");
         boolean control = partial.startsWith("включи ") || partial.startsWith("выключи ")
                 || partial.startsWith("отключи ");
-        if (!media && !control) return false;
-        for (int i = size - BLOCK; i >= size - 40 * BLOCK; i -= BLOCK) {
-            long energy = 0;
-            for (int k = i; k < i + BLOCK; k++) energy += (long)samples[k] * samples[k];
-            if (energy > BLOCK * 50L * 50) return false;
-        }
-        return true;
+        boolean completeQuery = partial.endsWith("какая температура") || partial.equals("обдув на ноги");
+        if (!media && !control && !completeQuery) return false;
+        measure();
+        // With a partial trailing block require one more measured block, and verify the remainder.
+        int tail = size % BLOCK;
+        for (int n = measured - 40; n < measured; n++) if (!quiet[n]) return false;
+        long energy = 0;
+        for (int i = size - tail; i < size; i++) energy += (long)samples[i] * samples[i];
+        return energy <= tail * 50L * 50;
     }
 
     boolean complete(String partial) {
@@ -76,7 +104,8 @@ final class SpeechReview {
         String word = partial.substring(last + 1);
         if (!(word.equals("включи") || word.equals("выключи") || word.equals("отключи")
                 || word.equals("открой") || word.equals("закрой") || word.equals("подними")
-                || word.equals("опусти") || partial.endsWith("обдув на")
+                || word.equals("опусти") || word.equals("сложи") || word.equals("разложи")
+                || word.equals("подогрев") || word.equals("обогрев") || word.equals("вентиляцию") || partial.endsWith("обдув на")
                 || word.equals("затем") || word.equals("потом") || word.equals("и"))) {
             return true;
         }
@@ -87,30 +116,18 @@ final class SpeechReview {
     // Estimate the low energy quintile across this utterance, not just the first frame.
     // Ignore saturated pops. Two adjacent blocks must exceed the background.
     float[] window() {
+        return window(PRE_ROLL);
+    }
+
+    private float[] window(int preRoll) {
         if (overflow) return null;
-        Arrays.fill(histogram, 0);
-        int blocks = size / BLOCK;
-        int valid = 0, peak = 0;
-        for (int n = 0; n < blocks; n++) {
-            long energy = 0;
-            int saturated = 0;
-            for (int k = n * BLOCK; k < (n + 1) * BLOCK; k++) {
-                int value = samples[k];
-                energy += (long)value * value;
-                if (Math.abs(value) >= 32760) saturated++;
-            }
-            levels[n] = saturated >= BLOCK / 8 ? -1 : (int)Math.sqrt(energy / (double)BLOCK);
-            if (levels[n] >= 0) {
-                histogram[Math.min(255, levels[n] / 8)]++;
-                peak = Math.max(peak, levels[n]);
-                valid++;
-            }
-        }
+        measure();
+        int blocks = measured;
         int floor = 0, remaining = valid / 5;
         while (floor < 255 && (remaining -= histogram[floor]) >= 0) floor++;
         // On quiet, high signal-to-noise clips use a 6 dB boost for verification only.
-        int gain = peak < 192 && floor < 3 ? 2 : 1;
-        int threshold = Math.max(60 / gain, floor * 20);
+        float gain = verificationGain(peak, floor);
+        int threshold = Math.max(peak < 192 && floor < 3 ? 30 : 60, floor * 20);
         int onset = -1, last = -1;
         for (int n = 1; n < blocks; n++) {
             if (levels[n-1] <= threshold || levels[n] <= threshold) continue;
@@ -118,13 +135,19 @@ final class SpeechReview {
             last = (n + 1) * BLOCK;
         }
         if (onset < 0 || last - onset > 8 * RATE) return null;
-        int start = Math.max(0, onset - PRE_ROLL);
+        int start = Math.max(0, onset - preRoll);
         int end = Math.min(size, last + RATE / 3);
-        float[] out = new float[last - onset + PRE_ROLL + RATE * 6 / 5];
+        float[] out = new float[last - onset + preRoll + RATE * 6 / 5];
         for (int i = start; i < end; i++) {
-            out[i - onset + PRE_ROLL] = Math.max(-1f, Math.min(1f, samples[i] * gain / 32768f));
+            out[i - onset + preRoll] = Math.max(-1f, Math.min(1f, samples[i] * gain / 32768f));
         }
         return out;
+    }
+
+    // Apply one bounded gain to the verification copy, never to live audio.
+    static float verificationGain(int peak, int floor) {
+        if (peak <= 0 || floor >= 3 || peak >= 384) return 1f;
+        return Math.min(2f, 384f / peak);
     }
 
     private String reject(SpeechEngine.Rejection reason) {
@@ -141,10 +164,15 @@ final class SpeechReview {
         if (StopListen.matches(input) || CommandAgreement.literal(input)) return raw;
         if (CommandAgreement.cancelled(input)) return reject(SpeechEngine.Rejection.CANCELLED);
         if (CommandAgreement.ambiguous(input)) return reject(SpeechEngine.Rejection.UNVERIFIED);
+        if (input.isEmpty() || PhraseSplit.checked(input).isEmpty())
+            return reject(SpeechEngine.Rejection.UNVERIFIED);
         String result = CommandAgreement.correct(input);
         boolean mandatory = CommandAgreement.protectedAction(result);
         if (mandatory || CommandAgreement.needsRecovery(result)) {
-            float[] audio = window();
+            // A short initial consonant is sensitive to decoder alignment.
+            int context = result.equals("щетки вверх") ? PRE_ROLL + RATE / 10 : PRE_ROLL;
+            if (result.equals("налицо и ноги")) context = 1200;
+            float[] audio = window(context);
             if (audio == null) return mandatory ? reject(SpeechEngine.Rejection.UNVERIFIED) : raw;
             retried = true;
             String other = PhraseSplit.normalize(decode.apply(audio));

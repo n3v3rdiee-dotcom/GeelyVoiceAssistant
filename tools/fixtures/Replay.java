@@ -31,6 +31,7 @@ public final class Replay {
         int wakeCount = Integer.parseInt(args[0]);
         int wakeEnd = Integer.parseInt(args[1]);
         boolean legacy = Boolean.parseBoolean(args[2]);
+        boolean matrix = args.length > 4 && args[4].equals("matrix");
         boolean natural = Boolean.parseBoolean(args[3]);
         long cpu = android.os.Process.getElapsedCpuTime();
         int peak = 0;
@@ -55,10 +56,10 @@ public final class Replay {
                 long us = (System.nanoTime()-start)/1000;
                 WakeTurn wake = WakeTurn.of(text,"привет джилли");
                 String preview = router.preview(wake.matched ? wake.suffix : text).replace("\n","/");
-                System.out.println("R\t"+id+"\t"+i+"\t"+us+"\t"+text+"\t"+preview);
+                System.out.println("R\t"+id+"\t"+i+"\t"+us+"\t"+text+"\t"+preview+(matrix ? "\t"+wake.matched : ""));
             }
             if (id != 0 && !done)
-                System.out.println("R\t"+id+"\t"+frames+"\t0\t\tNO_ENDPOINT");
+                System.out.println("R\t"+id+"\t"+frames+"\t0\t\tNO_ENDPOINT"+(matrix ? "\tfalse" : ""));
             peak = Math.max(peak, (int)Debug.getPss());
         }
         System.out.println("M\t"+(android.os.Process.getElapsedCpuTime()-cpu)+"\t"+peak);

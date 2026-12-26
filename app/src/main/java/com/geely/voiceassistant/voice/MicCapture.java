@@ -31,6 +31,9 @@ public final class MicCapture {
     private static volatile String effects = "Микрофон не активен";
     private static volatile String levels = "";
     private long reads, shortReads, samples, clipped;
+    private long lastFrame, longGaps, maxGap, nextRecovery;
+    private int emptyReads;
+    public void checkAfterInterruption() { nextRecovery = 0; }
     private final LevelWindow background = BuildConfig.DEBUG ? new LevelWindow() : null;
 
     private static EffectControl.Device wrap(AudioEffect effect) {
@@ -52,7 +55,13 @@ public final class MicCapture {
     }
 
     public void updateEffects(int noise, int echo) {
-        if (!requested && noise == noiseSetting && echo == echoSetting) return;
+        long now = SystemClock.elapsedRealtime();
+        boolean unchanged = noise == noiseSetting && echo == echoSetting;
+        if (unchanged && now >= nextRecovery) {
+            ns.restore();
+            aec.restore();
+        } else if (!requested && unchanged) return;
+        if (!unchanged || now >= nextRecovery) nextRecovery = now + 30000;
         requested = false;
         noiseSetting = noise;
         echoSetting = echo;
@@ -64,7 +73,9 @@ public final class MicCapture {
         if (BuildConfig.DEBUG && samples > 0) {
             levels = "\nRMS " + lastStats.rms + " · пик " + lastStats.peak
                     + " · клиппинг " + (10000L * clipped / samples) / 100.0 + "%"
-                    + "\nНеполные чтения " + shortReads + " из " + reads + background.summary();
+                    + "\nНеполные чтения " + shortReads + " из " + reads + background.summary()
+                    + "\nИнтервалы >250 мс " + longGaps + " · максимум " + maxGap
+                    + " мс · пустые чтения подряд " + emptyReads;
         }
     }
 
@@ -165,6 +176,13 @@ public final class MicCapture {
         }
         lastStats = PcmStats.of(buffer, read);
         if (BuildConfig.DEBUG) {
+            long now = SystemClock.elapsedRealtime();
+            if (lastFrame > 0) {
+                maxGap = Math.max(maxGap, now - lastFrame);
+                if (now - lastFrame > 250) longGaps++;
+            }
+            lastFrame = now;
+            emptyReads = read == 0 ? emptyReads + 1 : 0;
             reads++;
             if (read > 0) background.add(lastStats.rms);
             if (read < buffer.length) shortReads++;
@@ -281,6 +299,7 @@ public final class MicCapture {
         effects = "Микрофон не активен";
         levels = "";
         if (background != null) background.clear();
+        lastFrame = longGaps = maxGap = emptyReads = 0;
         reads = shortReads = samples = clipped = 0;
         if (record != null) {
             try {

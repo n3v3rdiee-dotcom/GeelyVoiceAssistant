@@ -1,5 +1,6 @@
 package com.geely.voiceassistant.speech;
 
+import com.geely.voiceassistant.car.CarCatalog;
 import com.geely.voiceassistant.voice.PhraseCorrect;
 import com.geely.voiceassistant.voice.PhraseSplit;
 import com.geely.voiceassistant.voice.StopListen;
@@ -36,7 +37,9 @@ final class CommandAgreement {
     }
 
     static boolean protectedAction(String text) {
-        return ACTION.matcher(text).find() || text.contains("щетки вверх") || text.contains("верни щетки")
+        return ACTION.matcher(text).find() || text.contains("с половиной") || text.contains("на второй уровень")
+                || text.contains("на третий уровень") || text.endsWith(" скорость") || text.contains(" градуса теплее")
+                || text.contains(" градуса холоднее") || text.contains("щетки вверх") || text.contains("верни щетки")
                 || text.contains("дворники вверх") || text.contains("сервис дворников");
     }
 
@@ -44,6 +47,8 @@ final class CommandAgreement {
         String phrase = PhraseCorrect.fix(text);
         if (phrase.startsWith("открой открой ") && PROJECTION.matcher(phrase.substring(7)).matches())
             return phrase.substring(7);
+        if (text.equals("выключи кондиционе") || text.equals("включи кондиционе")) return phrase;
+        if (phrase.equals("открой кар плей")) return "открой карплей";
         if (phrase.equals("четки вверх")) return "щетки вверх";
         if (phrase.equals("вернищетки") || phrase.equals("верни четки")) return "верни щетки";
         if (phrase.equals("обдув на лицом и ноги") || phrase.equals("обдув налицо и ноги")) return "обдув на лицо и ноги";
@@ -69,9 +74,26 @@ final class CommandAgreement {
         return String.join(" ", words);
     }
 
+    // Use only complete, known vehicle phrases. The catalog also has broad substring
+    // matches, which cannot establish agreement about an arbitrary spoken request.
+    private static final Pattern SAFE_EQUIVALENT = Pattern.compile(
+            "(?:включи|выключи) (?:кондиционер|кондер|(?:подогрев|обогрев) (?:руля|зеркал))"
+            + "|(?:поставь |установи )?температур[ау] (?:на )?(?:[0-9]+|[а-я ]+)"
+            + "|(?:сложи|разложи) зеркала|(?:щетки вверх|верни щетки)");
+
+    static boolean sameVehicleAction(String a, String b) {
+        if (!SAFE_EQUIVALENT.matcher(a).matches() || !SAFE_EQUIVALENT.matcher(b).matches()) return false;
+        CarCatalog.Action x = CarCatalog.match(a, null), y = CarCatalog.match(b, null);
+        return x != null && y != null && x.kind == CarCatalog.Kind.WRITE && y.kind == x.kind
+                && x.then == null && y.then == null && x.family.equals(y.family)
+                && x.property == y.property && x.area == y.area && x.intTarget == y.intTarget
+                && x.floatValue == y.floatValue && x.floatTarget == y.floatTarget
+                && x.adjust == y.adjust && x.preparation == y.preparation;
+    }
+
     static boolean needsRecovery(String text) {
         return switch (text) {
-            case "на ноги", "обдух на ноги", "обдох налицо и ноги", "обдох налицом и ноги",
+            case "налицо и ноги", "на ноги", "обдух на ноги", "обдох налицо и ноги", "обдох налицом и ноги",
                     "вернее щетки", "откроем андроид авто", "откроем дроид авто", "плэй", "стопп" -> true;
             default -> false;
         };
@@ -79,6 +101,7 @@ final class CommandAgreement {
 
     private static boolean confirmsFragment(String first, String other) {
         return switch (first) {
+            case "налицо и ноги" -> other.equals("обдув на лицо и ноги");
             case "на ноги", "обдух на ноги" -> other.equals("обдув на ноги");
             case "обдох налицо и ноги", "обдох налицом и ноги" -> other.equals("обдув на лицо и ноги");
             case "вернее щетки" -> other.equals("верни щетки");
@@ -91,16 +114,18 @@ final class CommandAgreement {
     static String decide(String first, String other) {
         if (first.equals("стопп") && other.equals("стоп")) return "стоп";
         if (cancelled(first) || cancelled(other)) return "";
+        if (first.equals("налицо и ноги") && (first.equals(other) || other.equals("лицо и ноги"))) return "обдув на лицо и ноги";
         if (confirmsFragment(first, other)) return other;
         if (protectedAction(first) && confirmsFragment(other, first)) return first;
         if (!protectedAction(first)) return first;
         if (other.isEmpty() || StopListen.matches(other)) return "";
         if (first.equals(other)) return first;
-        List<String> left = PhraseSplit.split(first);
-        List<String> right = PhraseSplit.split(other);
-        if (left.size() != right.size()) return "";
+        List<String> left = PhraseSplit.checked(first);
+        List<String> right = PhraseSplit.checked(other);
+        if (left.isEmpty() || left.size() != right.size()) return "";
         for (int i = 0; i < left.size(); i++) {
-            if (!canonical(left.get(i)).equals(canonical(right.get(i)))) return "";
+            String a = canonical(left.get(i)), b = canonical(right.get(i));
+            if (!a.equals(b) && !sameVehicleAction(a, b)) return "";
         }
         return first;
     }

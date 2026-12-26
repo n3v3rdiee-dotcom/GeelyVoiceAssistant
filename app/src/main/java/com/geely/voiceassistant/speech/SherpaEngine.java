@@ -150,11 +150,14 @@ final class SherpaEngine implements SpeechEngine {
     }
 
     private String alternate(float[] pcm) {
+        long start = BuildConfig.DEBUG ? System.nanoTime() : 0;
         try {
             return decodeWindow(pcm);
         } catch (RuntimeException unavailable) {
             Diagnostics.record(Diagnostics.Event.ENGINE_ERROR);
             return "";
+        } finally {
+            if (BuildConfig.DEBUG) DecodeStats.verification(System.nanoTime() - start);
         }
     }
 

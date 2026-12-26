@@ -22,6 +22,14 @@ public final class PhraseSplit {
         if (text == null) {
             return "";
         }
+        // Most partial hypotheses are already normalized. Avoid three regex passes.
+        boolean clean = !text.isEmpty() && text.charAt(0) != ' ' && text.charAt(text.length()-1) != ' ';
+        for (int i = 0; clean && i < text.length(); i++) {
+            char c = text.charAt(i);
+            clean = (c >= 'а' && c <= 'я') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+                    || (c == ' ' && text.charAt(i-1) != ' ');
+        }
+        if (clean) return text;
         String lower = text.toLowerCase(Locale.ROOT).replace('ё', 'е');
         // Keep signed media levels invalid after punctuation removal.
         if (lower.contains("громкость")) {
@@ -31,6 +39,15 @@ public final class PhraseSplit {
     }
 
     public static List<String> split(String text) {
+        return split(text, false);
+    }
+
+    /** Never silently execute the first five steps of a longer request. */
+    public static List<String> checked(String text) {
+        return split(text, true);
+    }
+
+    private static List<String> split(String text, boolean rejectOverflow) {
         String normalized = normalize(text);
         List<String> commands = new ArrayList<String>();
         if (normalized.isEmpty()) {
@@ -38,13 +55,17 @@ public final class PhraseSplit {
         }
         // A conjunction between airflow destinations belongs to one command.
         normalized = AIRFLOW.matcher(normalized).replaceAll("$1 ");
+        if (normalized.equals("выключи подогрев руля и сиденья")
+                || normalized.equals("отключи подогрев руля и сиденья"))
+            normalized = "выключи подогрев руля и выключи подогрев сиденья";
         String[] parts = CHAIN.split(normalized);
         for (String part : parts) {
             String trimmed = part.trim();
             if (!trimmed.isEmpty()) {
                 commands.add(trimmed);
             }
-            if (commands.size() == 5) {
+            if (commands.size() > 5) return java.util.Collections.emptyList();
+            if (!rejectOverflow && commands.size() == 5) {
                 break;
             }
         }

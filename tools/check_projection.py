@@ -45,7 +45,9 @@ def build(root, package):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--stress", action="store_true", help="Extended focus, media and projection validation")
-    stress = parser.parse_args().stress
+    parser.add_argument("--endurance", action="store_true", help="50 cancellations, 50 home and 30 commands per projection")
+    args = parser.parse_args()
+    stress = args.stress or args.endurance
     config = discover(AVD)
     def adb(*args):
         return run(SDK / "platform-tools/adb", "-s", "emulator-" + config["port.serial"], *args)
@@ -98,7 +100,7 @@ def main():
             initial = level()
             if initial < 2:
                 raise SystemExit("Music volume too low to test ducking")
-            cycles = 30 if stress else 3
+            cycles = 50 if args.endurance else 30 if stress else 3
             for cycle in range(cycles):
                 shell("su 0 am start-foreground-service -n " + PACKAGE + "/.AssistantService -a listen")
                 time.sleep(0.8)
@@ -146,7 +148,7 @@ def main():
             if stress:
                 shell("input keyevent HOME")
                 subprocess.run([sys.executable, "-B", "tools/check_emulator_mic.py", AVD,
-                                "--commands", "30"], check=True, timeout=700)
+                                "--commands", "50" if args.endurance else "30"], check=True, timeout=850)
             for projection, command in [(APPLE, "открой карплей"), (AA, "открой андроид авто")]:
                 if projection == APPLE:
                     shell("am start -W -n " + APPLE + "/test.phone.Project")
@@ -174,8 +176,8 @@ def main():
                     raise SystemExit("Volume not restored after focus loss")
                 print("Transient focus PASS", projection, flush=True)
                 subprocess.run([sys.executable, "-B", "tools/check_emulator_mic.py", AVD,
-                                "--projection", projection, "--commands", "10" if stress else "3"],
-                               check=True, timeout=300)
+                                "--projection", projection, "--commands", "30" if args.endurance else "10" if stress else "3"],
+                               check=True, timeout=500)
                 if level() != initial:
                     raise SystemExit("Music volume changed after " + projection)
                 print(projection, "PASS", flush=True)

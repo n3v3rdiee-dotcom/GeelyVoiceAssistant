@@ -204,7 +204,7 @@ public final class CommandRouter {
     public String preview(String input) {
         if (com.geely.voiceassistant.voice.StopListen.matches(input)) return "Отмена прослушивания";
         List<String> lines = new ArrayList<>();
-        for (String text : PhraseSplit.split(input)) {
+        for (String text : PhraseSplit.checked(input)) {
             String id = owner(text);
             String target = text;
             if (id == null) {
@@ -241,7 +241,7 @@ public final class CommandRouter {
     }
 
     private ChainOutcome executeTurn(String utterance) {
-        List<String> commands = PhraseSplit.split(utterance);
+        List<String> commands = PhraseSplit.checked(utterance);
         if (commands.isEmpty()) {
             return new ChainOutcome("Ничего не услышал", false, false);
         }

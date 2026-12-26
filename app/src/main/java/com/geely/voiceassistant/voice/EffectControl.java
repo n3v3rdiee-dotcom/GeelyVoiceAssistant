@@ -55,6 +55,21 @@ public final class EffectControl {
         }
     }
 
+    // Reapply only explicit settings lost by the HAL. Never recreate on a live session.
+    void restore() {
+        if (device == null || applied == SYSTEM || applied < 0) return;
+        try {
+            if (!device.controlled()) return;
+            boolean desired = applied == ON;
+            if (device.enabled() != desired) {
+                overridden = true;
+                failed = !device.set(desired) || device.enabled() != desired;
+            } else failed = false;
+        } catch (RuntimeException | LinkageError error) {
+            failed = true;
+        }
+    }
+
     void refresh() {
         if (device == null) return;
         try {
